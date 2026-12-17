@@ -21,12 +21,14 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QStyleFactory,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from batch import BatchResult, describe_error, process_batch, validate_folders
 from image_processing import load_image, to_black_and_white
+from rename_tab import RenameTab
 
 
 class PreviewSignals(QObject):
@@ -103,9 +105,12 @@ class MainWindow(QMainWindow):
         self.closing = False
         self.folder_buttons: list[QPushButton] = []
 
-        central = QWidget()
-        self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
+        tabs = QTabWidget()
+        self.setCentralWidget(tabs)
+        processing_tab = QWidget()
+        tabs.addTab(processing_tab, "Bildverarbeitung")
+        tabs.addTab(RenameTab(), "Dateien umbenennen")
+        layout = QVBoxLayout(processing_tab)
         layout.setSpacing(8)
 
         self.source_edit = self.add_folder_row(
