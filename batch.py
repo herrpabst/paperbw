@@ -1,5 +1,6 @@
 """Validation and sequential document processing."""
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,9 +8,15 @@ from threading import Event
 from typing import Callable
 
 from PIL import UnidentifiedImageError
+from pypdf import PdfReader
 
 from image_processing import SUPPORTED_EXTENSIONS, load_image, to_black_and_white
 from pdf_output import ProcessingCancelled, save_pdf
+from progress_store import ProgressStore
+
+
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
 
 
 @dataclass
@@ -18,9 +25,12 @@ class BatchResult:
     failed: int
     cancelled: bool
     errors: list[str]
+    resumed: int = 0
 
 
-def validate_folders(source: Path, destination: Path) -> list[Path]:
+def validate_folders(
+    source: Path, destination: Path, allow_existing: bool = False
+) -> list[Path]:
     if not source.is_dir():
         raise ValueError("Der Quellordner ist ungültig oder nicht erreichbar.")
     if not destination.is_dir():
@@ -41,13 +51,22 @@ def validate_folders(source: Path, destination: Path) -> list[Path]:
     for path in images:
         output_name = f"{path.stem}.pdf"
         key = output_name.casefold()
-        if key in existing or key in planned:
+        if (key in existing and not allow_existing) or key in planned:
             raise ValueError(
                 f"Namenskonflikt: „{output_name}“ ist bereits vorhanden "
                 "oder würde mehrfach erzeugt. Es wurde nichts überschrieben."
             )
         planned.add(key)
     return images
+
+
+def is_valid_pdf(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            reader = PdfReader(stream, strict=False)
+            return bool(reader.pages)
+    except Exception:
+        return False
 
 
 def describe_error(error: Exception) -> str:
@@ -68,24 +87,136 @@ def process_batch(
     threshold: int,
     cancelled: Event,
     progress: Callable[[int, int, str], None],
+    store: ProgressStore | None = None,
+    source: Path | None = None,
+    resume: bool = False,
 ) -> BatchResult:
     succeeded = 0
+    resumed = 0
     errors: list[str] = []
+    run = (
+        store.get_run("processing", source, destination)
+        if store is not None and source is not None
+        else None
+    )
+    records = run["items"] if run else {}
     for index, path in enumerate(images, start=1):
         if cancelled.is_set():
             break
         progress(index, len(images), path.name)
+        output = destination / f"{path.stem}.pdf"
+        try:
+            source_stat = path.stat()
+        except OSError as error:
+            message = describe_error(error)
+            logger.exception("Could not read source metadata for %s", path)
+            errors.append(f"{path.name}: {message}")
+            if store is not None and source is not None:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    0, 0, "failed", error=message, output_name=output.name,
+                )
+            continue
+        record = records.get(path.name)
+        source_matches = record is not None and (
+            record["file_size"] == source_stat.st_size
+            and record["modified_ns"] == source_stat.st_mtime_ns
+        )
+        output_matches_record = False
+        if record is not None and record["output_name"] == output.name:
+            try:
+                output_stat = output.stat()
+                output_matches_record = (
+                    record["output_size"] == output_stat.st_size
+                    and record["output_modified_ns"] == output_stat.st_mtime_ns
+                )
+            except OSError:
+                pass
+        if (
+            resume
+            and source_matches
+            and record["status"] == "succeeded"
+            and output_matches_record
+            and is_valid_pdf(output)
+        ):
+            resumed += 1
+            continue
+
+        if output.exists():
+            if (
+                record is not None
+                and record["status"] == "succeeded"
+                and output_matches_record
+            ):
+                try:
+                    output.unlink()
+                except OSError as error:
+                    message = describe_error(error)
+                    logger.exception("Could not replace prior output for %s", path)
+                    errors.append(f"{path.name}: {message}")
+                    if store is not None and source is not None:
+                        store.put_item(
+                            "processing", source, destination, path.name, path.name,
+                            source_stat.st_size, source_stat.st_mtime_ns, "failed",
+                            error=message, output_name=output.name,
+                        )
+                    continue
+            else:
+                message = describe_error(FileExistsError(output.name))
+                errors.append(f"{path.name}: {message}")
+                if store is not None and source is not None:
+                    store.put_item(
+                        "processing", source, destination, path.name, path.name,
+                        source_stat.st_size, source_stat.st_mtime_ns, "failed",
+                        error=message, output_name=output.name,
+                    )
+                continue
+        if store is not None and source is not None:
+            store.put_item(
+                "processing", source, destination, path.name, path.name,
+                source_stat.st_size, source_stat.st_mtime_ns, "processing",
+                output_name=output.name,
+            )
         try:
             rgb = load_image(path)
             if cancelled.is_set():
+                if store is not None and source is not None:
+                    store.put_item(
+                        "processing", source, destination, path.name, path.name,
+                        source_stat.st_size, source_stat.st_mtime_ns, "pending",
+                        output_name=output.name,
+                    )
                 break
             binary = to_black_and_white(rgb, threshold)
             del rgb
-            save_pdf(binary, destination / f"{path.stem}.pdf", cancelled)
+            save_pdf(binary, output, cancelled)
             del binary
+            output_stat = output.stat()
+            if store is not None and source is not None:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    source_stat.st_size, source_stat.st_mtime_ns, "succeeded",
+                    output_name=output.name,
+                    output_size=output_stat.st_size,
+                    output_modified_ns=output_stat.st_mtime_ns,
+                )
             succeeded += 1
         except ProcessingCancelled:
+            if store is not None and source is not None:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    source_stat.st_size, source_stat.st_mtime_ns, "pending",
+                    output_name=output.name,
+                )
             break
         except Exception as error:
-            errors.append(f"{path.name}: {describe_error(error)}")
-    return BatchResult(succeeded, len(errors), cancelled.is_set(), errors)
+            message = describe_error(error)
+            logger.exception("Image processing failed for %s", path)
+            errors.append(f"{path.name}: {message}")
+            if store is not None and source is not None:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    source_stat.st_size, source_stat.st_mtime_ns, "failed",
+                    error=message, output_name=output.name,
+                )
+    return BatchResult(succeeded, len(errors), cancelled.is_set(), errors, resumed)

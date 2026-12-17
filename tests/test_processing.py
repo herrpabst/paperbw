@@ -1,3 +1,4 @@
+import os
 import re
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from PIL import Image
 from batch import process_batch, validate_folders
 from image_processing import load_image, to_black_and_white
 from pdf_output import ProcessingCancelled, save_pdf
+from progress_store import ProgressStore
 
 
 class ProcessingTests(unittest.TestCase):
@@ -146,6 +148,94 @@ class ProcessingTests(unittest.TestCase):
             result = process_batch(validate_folders(source, target), target, 160, cancelled, on_progress)
             self.assertEqual((result.succeeded, result.failed, result.cancelled), (1, 0, True))
             self.assertEqual([p.name for p in target.iterdir()], ["a.pdf"])
+
+    def test_resume_skips_only_a_successful_pdf_for_an_unchanged_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            database = root / "progress.sqlite3"
+            image = source / "scan.png"
+            Image.new("RGB", (40, 60), "white").save(image)
+            store = ProgressStore(database)
+            store.ensure_run("processing", source, target, {"threshold": 160})
+            images = validate_folders(source, target)
+            first = process_batch(images, target, 160, Event(), lambda *_: None, store, source)
+            self.assertEqual(first.succeeded, 1)
+            original_pdf = (target / "scan.pdf").read_bytes()
+
+            with patch("batch.load_image", side_effect=AssertionError("should resume")):
+                resumed = process_batch(
+                    images, target, 160, Event(), lambda *_: None, store, source, True
+                )
+
+            self.assertEqual((resumed.succeeded, resumed.resumed, resumed.failed), (0, 1, 0))
+            self.assertEqual((target / "scan.pdf").read_bytes(), original_pdf)
+
+    def test_existing_pdf_without_recorded_success_is_not_treated_as_complete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            image = source / "scan.png"
+            Image.new("RGB", (40, 60), "white").save(image)
+            existing_pdf = target / "scan.pdf"
+            existing_pdf.write_bytes(b"not a completed PaperB&W result")
+            store = ProgressStore(root / "progress.sqlite3")
+            store.ensure_run("processing", source, target)
+
+            result = process_batch(
+                validate_folders(source, target, allow_existing=True),
+                target,
+                160,
+                Event(),
+                lambda *_: None,
+                store,
+                source,
+                True,
+            )
+
+            self.assertEqual((result.succeeded, result.failed, result.resumed), (0, 1, 0))
+            self.assertEqual(existing_pdf.read_bytes(), b"not a completed PaperB&W result")
+
+    def test_resume_reprocesses_changed_sources_and_retries_failed_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            store = ProgressStore(root / "progress.sqlite3")
+            image = source / "scan.png"
+            image.write_bytes(b"invalid")
+            store.ensure_run("processing", source, target, {"threshold": 160})
+
+            failed = process_batch(
+                [image], target, 160, Event(), lambda *_: None, store, source
+            )
+            self.assertEqual(failed.failed, 1)
+            Image.new("RGB", (40, 60), "black").save(image)
+            retried = process_batch(
+                [image], target, 160, Event(), lambda *_: None, store, source, True
+            )
+            self.assertEqual((retried.succeeded, retried.failed), (1, 0))
+
+            old_output = (target / "scan.pdf").read_bytes()
+            previous = image.stat()
+            Image.new("RGB", (40, 60), "white").save(image)
+            os.utime(
+                image,
+                ns=(previous.st_atime_ns, previous.st_mtime_ns + 2_000_000_000),
+            )
+            reprocessed = process_batch(
+                [image], target, 160, Event(), lambda *_: None, store, source, True
+            )
+            self.assertEqual((reprocessed.succeeded, reprocessed.resumed), (1, 0))
+            self.assertNotEqual((target / "scan.pdf").read_bytes(), old_output)
 
 
 if __name__ == "__main__":

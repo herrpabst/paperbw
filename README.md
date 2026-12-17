@@ -26,6 +26,31 @@ Die Anwendung enthält zwei Tabs:
    drücken. Die ursprüngliche Erweiterung bleibt erhalten.
 3. **Überspringen** lässt eine Datei unverändert; **Abbrechen** beendet den
    Durchlauf. Bereits umbenannte Dateien behalten ihren neuen Namen.
+4. Für ein mehrseitiges Dokument **Zum Dokument hinzufügen** wählen und die
+   gewünschten Seiten sammeln. **Seite entfernen** korrigiert die Auswahl;
+   **Dokument abschließen** erstellt daraus eine PDF-Datei. Eingabe-PDFs werden
+   seitenweise übernommen, Bilder werden als PDF-Seiten ergänzt. Quelldateien
+   bleiben unverändert und vorhandene Ausgaben werden nicht überschrieben.
+5. Schnellvorlagen setzen ihren Präfix vor den Namen. Unter **Vorlagen
+   verwalten...** lassen sich Vorlagen hinzufügen, umbenennen, löschen und
+   sortieren. **F1–F8** wählen die ersten acht Vorlagen; **Enter** speichert
+   die aktuelle Datei, **Pfeil rechts** überspringt sie und **Strg+Z** macht
+   die letzte Umbenennung rückgängig.
+
+Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim nächsten Start
+wird der zuletzt verwendete Vorgang zur Fortsetzung angeboten. Beim Öffnen
+eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
+zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
+Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als
+erledigt gewertet, wenn der Erfolg gespeichert ist und die PDF-Ausgabe noch
+den gespeicherten Dateidaten entspricht. Ein abgebrochener Dokumentaufbau
+bleibt als Gruppe gespeichert und kann nach Möglichkeit wiederhergestellt
+werden. **Strg+Z** stellt eine Datei nur wieder her, wenn sie seit der
+Umbenennung nicht verändert wurde und der ursprüngliche Name frei ist.
+
+Fortschritt und Schnellvorlagen werden in `progress.sqlite3` im lokalen
+Anwendungsdatenordner gespeichert. Fehlerprotokolle stehen dort in
+`paperbw.log`.
 
 Die Bildverarbeitung unterstützt JPG, JPEG, PNG, BMP, TIF und TIFF direkt im
 Quellordner; Unterordner werden nicht durchsucht. Bei mehrseitigen TIFF-Dateien

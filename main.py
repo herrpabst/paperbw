@@ -1,6 +1,8 @@
 """PaperB&W's single-window desktop interface."""
 
+import logging
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from threading import Event
 
@@ -26,9 +28,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from batch import BatchResult, describe_error, process_batch, validate_folders
+from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
 from image_processing import load_image, to_black_and_white
+from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
+from resume_dialog import choose_existing_run
+
+
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
 
 
 class PreviewSignals(QObject):
@@ -62,6 +70,7 @@ class PreviewTask(QRunnable):
                 self.generation, preview_image(original), preview_image(processed), ""
             )
         except Exception as error:
+            logger.exception("Could not load preview for %s", self.path)
             self.signals.finished.emit(self.generation, QImage(), QImage(), describe_error(error))
 
 
@@ -69,22 +78,49 @@ class BatchWorker(QThread):
     progress = Signal(int, int, str)
     result = Signal(object)
 
-    def __init__(self, images: list[Path], destination: Path, threshold: int):
+    def __init__(
+        self,
+        images: list[Path],
+        source: Path,
+        destination: Path,
+        threshold: int,
+        store: ProgressStore,
+        resume: bool,
+    ):
         super().__init__()
         self.images = images
+        self.source = source
         self.destination = destination
         self.threshold = threshold
+        self.store = store
+        self.resume = resume
         self.cancelled = Event()
 
     def run(self) -> None:
-        result = process_batch(
-            self.images, self.destination, self.threshold, self.cancelled, self.progress.emit
-        )
+        try:
+            result = process_batch(
+                self.images,
+                self.destination,
+                self.threshold,
+                self.cancelled,
+                self.progress.emit,
+                self.store,
+                self.source,
+                self.resume,
+            )
+        except Exception as error:
+            logger.exception("Batch processing stopped unexpectedly")
+            result = BatchResult(
+                0,
+                1,
+                self.cancelled.is_set(),
+                [f"Verarbeitung konnte nicht gespeichert werden: {describe_error(error)}"],
+            )
         self.result.emit(result)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, progress_store: ProgressStore | None = None):
         super().__init__()
         self.setWindowTitle("PaperB&W")
         self.resize(930, 760)
@@ -104,12 +140,15 @@ class MainWindow(QMainWindow):
         self.batch_result: BatchResult | None = None
         self.closing = False
         self.folder_buttons: list[QPushButton] = []
+        self.progress_store = progress_store or ProgressStore()
 
         tabs = QTabWidget()
+        self.tabs = tabs
         self.setCentralWidget(tabs)
         processing_tab = QWidget()
         tabs.addTab(processing_tab, "Bildverarbeitung")
-        tabs.addTab(RenameTab(), "Dateien umbenennen")
+        self.rename_tab = RenameTab(store=self.progress_store)
+        tabs.addTab(self.rename_tab, "Dateien umbenennen")
         layout = QVBoxLayout(processing_tab)
         layout.setSpacing(8)
 
@@ -276,13 +315,89 @@ class MainWindow(QMainWindow):
         if not source_text or not destination_text:
             QMessageBox.warning(self, "Ungültige Ordner", "Bitte Quell- und Zielordner auswählen.")
             return
+        source = Path(source_text)
         destination = Path(destination_text)
         try:
-            images = validate_folders(Path(source_text), destination)
+            images = validate_folders(source, destination, allow_existing=True)
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
             return
 
+        existing = self.progress_store.get_run("processing", source, destination)
+        has_progress = existing is not None and (
+            bool(existing["items"]) or bool(existing["state"])
+        )
+        resume = False
+        threshold = self.slider.value()
+        if has_progress:
+            done = 0
+            skipped = 0
+            records = existing["items"]
+            for image in images:
+                record = records.get(image.name)
+                try:
+                    source_stat = image.stat()
+                except OSError:
+                    continue
+                if (
+                    record
+                    and record["status"] == "skipped"
+                    and record["file_size"] == source_stat.st_size
+                    and record["modified_ns"] == source_stat.st_mtime_ns
+                ):
+                    skipped += 1
+                elif record and record["status"] == "succeeded":
+                    output = destination / f"{image.stem}.pdf"
+                    try:
+                        output_stat = output.stat()
+                        matches = (
+                            record["file_size"] == source_stat.st_size
+                            and record["modified_ns"] == source_stat.st_mtime_ns
+                            and record["output_name"] == output.name
+                            and record["output_size"] == output_stat.st_size
+                            and record["output_modified_ns"] == output_stat.st_mtime_ns
+                            and is_valid_pdf(output)
+                        )
+                    except OSError:
+                        matches = False
+                    if matches:
+                        done += 1
+            pending = max(0, len(images) - done - skipped)
+            action = choose_existing_run(
+                self,
+                f"Erledigt: {done}  Übersprungen: {skipped}  Noch ausstehend: {pending}",
+            )
+            if action == "cancel":
+                return
+            if action == "reset":
+                self.progress_store.reset_run("processing", source, destination)
+                self.status.setText("Gespeicherter Vorgang wurde zurückgesetzt.")
+                return
+            resume = action == "resume"
+            if action == "new":
+                self.progress_store.reset_run("processing", source, destination)
+        if resume and existing:
+            threshold = existing["state"].get("threshold", threshold)
+            self.slider.setValue(threshold)
+
+        try:
+            images = validate_folders(
+                source, destination, allow_existing=resume
+            )
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
+            return
+
+        self.progress_store.ensure_run(
+            "processing",
+            source,
+            destination,
+            {} if resume else {"threshold": threshold},
+        )
+        if not resume:
+            self.progress_store.save_state(
+                "processing", source, destination, {"threshold": threshold}
+            )
         self.progress.setRange(0, len(images))
         self.progress.setValue(0)
         self.start_button.setEnabled(False)
@@ -294,11 +409,38 @@ class MainWindow(QMainWindow):
         self.choose_image.setEnabled(False)
         self.slider.setEnabled(False)
         self.batch_result = None
-        self.worker = BatchWorker(images, destination, self.slider.value())
+        self.worker = BatchWorker(
+            images,
+            source,
+            destination,
+            threshold,
+            self.progress_store,
+            resume,
+        )
         self.worker.progress.connect(self.batch_progress)
         self.worker.result.connect(self.batch_complete)
         self.worker.finished.connect(self.worker_finished)
         self.worker.start()
+
+    def offer_saved_run(self) -> None:
+        try:
+            run = self.progress_store.latest_run()
+        except Exception as error:
+            logger.exception("Could not load saved progress")
+            QMessageBox.critical(
+                self, "Fortschritt nicht verfügbar", f"Gespeicherter Fortschritt konnte nicht geladen werden:\n{error}"
+            )
+            return
+        if run is None or (not run["items"] and not run["state"]):
+            return
+        source = Path(run["source_dir"])
+        if run["kind"] == "processing":
+            self.source_edit.setText(str(source))
+            self.destination_edit.setText(run["destination_dir"])
+            self.start_batch()
+        elif run["kind"] == "rename":
+            self.tabs.setCurrentWidget(self.rename_tab)
+            self.rename_tab.start_with_folder(source)
 
     def batch_progress(self, index: int, total: int, name: str) -> None:
         self.progress.setValue(index - 1)
@@ -331,9 +473,10 @@ class MainWindow(QMainWindow):
         if result is None or worker is None:
             QMessageBox.critical(self, "Fehler", "Die Verarbeitung wurde unerwartet beendet.")
             return
-        self.progress.setValue(result.succeeded + result.failed)
+        self.progress.setValue(result.succeeded + result.failed + result.resumed)
         details = (
             f"Erfolgreich verarbeitet: {result.succeeded}\n"
+            f"Bereits erledigt: {result.resumed}\n"
             f"Fehlgeschlagen: {result.failed}\n"
             f"Zielordner: {worker.destination}"
         )
@@ -353,10 +496,20 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self.worker is not None and self.worker.isRunning():
+            self.rename_tab.prepare_to_close()
             self.closing = True
             self.cancel_batch()
             event.ignore()
             return
+        document_worker = self.rename_tab.document_worker
+        if document_worker is not None and document_worker.isRunning():
+            self.rename_tab.prepare_to_close()
+            self.rename_tab.close_after_document = True
+            document_worker.cancelled.set()
+            document_worker.finished.connect(self.close)
+            event.ignore()
+            return
+        self.rename_tab.prepare_to_close()
         self.preview_timer.stop()
         self.preview_pool.waitForDone()
         event.accept()
@@ -364,6 +517,19 @@ class MainWindow(QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
+    app.setApplicationName("PaperB&W")
+    app.setOrganizationName("PaperB&W")
+    log_path = default_database_path().with_name("paperbw.log")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        handlers=[
+            RotatingFileHandler(
+                log_path, maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+            )
+        ],
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     if "windows" in [name.lower() for name in QStyleFactory.keys()]:
         app.setStyle(QStyleFactory.create("windows"))
     palette = app.palette()
@@ -375,8 +541,18 @@ def main() -> int:
     palette.setColor(QPalette.ColorRole.ButtonText, QColor("black"))
     app.setPalette(palette)
     app.setFont(QFont("Segoe UI", 9))
-    window = MainWindow()
+    try:
+        window = MainWindow()
+    except Exception as error:
+        logger.exception("Could not initialize PaperB&W")
+        QMessageBox.critical(
+            None,
+            "PaperB&W konnte nicht gestartet werden",
+            f"Die Anwendung konnte nicht initialisiert werden:\n{error}",
+        )
+        return 1
     window.show()
+    QTimer.singleShot(0, window.offer_saved_run)
     return app.exec()
 
 
