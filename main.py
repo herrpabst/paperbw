@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
 from folder_selector import FolderSelector
-from image_processing import load_image, to_black_and_white
+from image_processing import load_image, process_image
 from merge_tab import MergeTab
 from preview_canvas import PreviewCanvas
 from progress_store import ProgressStore, default_database_path
@@ -64,18 +64,24 @@ def preview_image(array) -> QImage:
 
 
 class PreviewTask(QRunnable):
-    def __init__(self, path: Path, threshold: int, generation: int, deskew: bool = False):
+    def __init__(
+        self, path: Path, threshold: int, generation: int, deskew: bool = False,
+        levels: int = 2,
+    ):
         super().__init__()
         self.path = path
         self.threshold = threshold
         self.generation = generation
         self.deskew = deskew
+        self.levels = levels
         self.signals = PreviewSignals()
 
     def run(self) -> None:
         try:
             original = load_image(self.path)
-            processed = to_black_and_white(original, self.threshold, deskew=self.deskew)
+            processed = process_image(
+                original, self.threshold, levels=self.levels, deskew=self.deskew
+            )
             self.signals.finished.emit(
                 self.generation, preview_image(original), preview_image(processed), ""
             )
@@ -97,6 +103,7 @@ class BatchWorker(QThread):
         store: ProgressStore,
         resume: bool,
         deskew: bool = False,
+        levels: int = 2,
     ):
         super().__init__()
         self.images = images
@@ -106,6 +113,7 @@ class BatchWorker(QThread):
         self.store = store
         self.resume = resume
         self.deskew = deskew
+        self.levels = levels
         self.cancelled = Event()
 
     def run(self) -> None:
@@ -120,6 +128,7 @@ class BatchWorker(QThread):
                 self.source,
                 self.resume,
                 self.deskew,
+                self.levels,
             )
         except Exception as error:
             logger.exception("Batch processing stopped unexpectedly")
@@ -186,7 +195,7 @@ class MainWindow(QMainWindow):
         self.choose_image = QPushButton("Testbild auswählen")
         self.choose_image.clicked.connect(self.select_preview)
         controls.addWidget(self.choose_image)
-        controls.addWidget(QLabel("Schwarz-Weiß-Schwellenwert:"))
+        controls.addWidget(QLabel("Helligkeit / S/W-Schwelle:"))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 255)
         self.slider.setValue(160)
@@ -197,9 +206,21 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.threshold_label)
         preview_layout.addLayout(controls)
 
+        levels_controls = QHBoxLayout()
+        levels_controls.addWidget(QLabel("Graustufen:"))
+        self.levels_slider = QSlider(Qt.Orientation.Horizontal)
+        self.levels_slider.setRange(2, 256)
+        self.levels_slider.setValue(256)
+        self.levels_slider.valueChanged.connect(self.levels_changed)
+        levels_controls.addWidget(self.levels_slider, 1)
+        self.levels_label = QLabel("256")
+        self.levels_label.setMinimumWidth(100)
+        levels_controls.addWidget(self.levels_label)
+        preview_layout.addLayout(levels_controls)
+
         previews = QGridLayout()
         previews.addWidget(QLabel("Originalbild"), 0, 0)
-        previews.addWidget(QLabel("Schwarz-Weiß"), 0, 1)
+        previews.addWidget(QLabel("Ergebnis"), 0, 1)
         self.original_label = self.make_preview_label()
         self.binary_label = self.make_preview_label()
         previews.addWidget(self.original_label, 1, 0)
@@ -269,6 +290,11 @@ class MainWindow(QMainWindow):
         if self.preview_path:
             self.request_preview()
 
+    def levels_changed(self, value: int) -> None:
+        self.levels_label.setText("2 (Schwarz-Weiß)" if value == 2 else str(value))
+        if self.preview_path:
+            self.request_preview()
+
     def deskew_changed(self, checked: bool) -> None:
         if self.preview_path:
             self.request_preview()
@@ -288,6 +314,7 @@ class MainWindow(QMainWindow):
         self.preview_task = PreviewTask(
             self.preview_path, self.slider.value(), self.preview_generation,
             self.deskew_checkbox.isChecked(),
+            self.levels_slider.value(),
         )
         self.preview_task.signals.finished.connect(self.preview_finished)
         self.preview_pool.start(self.preview_task)
@@ -334,6 +361,7 @@ class MainWindow(QMainWindow):
         resume = False
         threshold = self.slider.value()
         deskew = self.deskew_checkbox.isChecked()
+        levels = self.levels_slider.value()
         if has_progress:
             done = 0
             skipped = 0
@@ -384,8 +412,10 @@ class MainWindow(QMainWindow):
         if resume and existing:
             threshold = existing["state"].get("threshold", threshold)
             deskew = existing["state"].get("deskew", False)
+            levels = existing["state"].get("levels", 2)
             self.slider.setValue(threshold)
             self.deskew_checkbox.setChecked(deskew)
+            self.levels_slider.setValue(levels)
 
         try:
             images = validate_folders(
@@ -399,11 +429,12 @@ class MainWindow(QMainWindow):
             "processing",
             source,
             destination,
-            {} if resume else {"threshold": threshold, "deskew": deskew},
+            {} if resume else {"threshold": threshold, "deskew": deskew, "levels": levels},
         )
         if not resume:
             self.progress_store.save_state(
-                "processing", source, destination, {"threshold": threshold, "deskew": deskew}
+                "processing", source, destination,
+                {"threshold": threshold, "deskew": deskew, "levels": levels},
             )
         self.progress.setRange(0, len(images))
         self.progress.setValue(0)
@@ -415,6 +446,7 @@ class MainWindow(QMainWindow):
             button.setEnabled(False)
         self.choose_image.setEnabled(False)
         self.slider.setEnabled(False)
+        self.levels_slider.setEnabled(False)
         self.deskew_checkbox.setEnabled(False)
         self.batch_result = None
         self.worker = BatchWorker(
@@ -425,6 +457,7 @@ class MainWindow(QMainWindow):
             self.progress_store,
             resume,
             deskew,
+            levels,
         )
         self.worker.progress.connect(self.batch_progress)
         self.worker.result.connect(self.batch_complete)
@@ -459,6 +492,7 @@ class MainWindow(QMainWindow):
             button.setEnabled(True)
         self.choose_image.setEnabled(True)
         self.slider.setEnabled(True)
+        self.levels_slider.setEnabled(True)
         self.deskew_checkbox.setEnabled(True)
         if result is None or worker is None:
             QMessageBox.critical(self, "Fehler", "Die Verarbeitung wurde unerwartet beendet.")

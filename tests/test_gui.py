@@ -129,6 +129,32 @@ class GuiTests(unittest.TestCase):
             self.assertTrue((target / "test.pdf").is_file())
             window.close()
 
+    def test_grayscale_slider_updates_preview_and_selects_binary_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "gradient.png"
+            gradient = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
+            Image.fromarray(gradient).convert("RGB").save(path)
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.preview_path = path
+            window.request_preview()
+            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            image = window.binary_image
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+                image.height(), image.bytesPerLine()
+            )[:, :image.width()].copy()
+            self.assertGreater(len(np.unique(pixels)), 2)
+
+            window.levels_slider.setValue(2)
+            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            image = window.binary_image
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+                image.height(), image.bytesPerLine()
+            )[:, :image.width()]
+            self.assertEqual(set(np.unique(pixels)), {0, 255})
+            self.assertEqual(window.levels_label.text(), "2 (Schwarz-Weiß)")
+            window.close()
+
     def test_batch_resume_reuses_only_recorded_successful_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -183,6 +209,8 @@ class GuiTests(unittest.TestCase):
             window = MainWindow(ProgressStore(database))
             window.source_edit.setText(str(source))
             window.destination_edit.setText(str(target))
+            self.assertEqual(window.levels_slider.value(), 256)
+            window.levels_slider.setValue(8)
             window.deskew_checkbox.setChecked(True)
             window.preview_path = path
             window.request_preview()
@@ -195,10 +223,13 @@ class GuiTests(unittest.TestCase):
             with patch("main.QMessageBox.information"):
                 window.start_batch()
                 self.assertFalse(window.deskew_checkbox.isEnabled())
+                self.assertFalse(window.levels_slider.isEnabled())
                 self.wait_for(lambda: window.worker is None)
             output = np.array(PdfReader(target / "scan.pdf").pages[0].images[0].image.convert("L"))
             np.testing.assert_array_equal(preview_pixels, output)
             self.assertTrue(window.progress_store.get_run("processing", source, target)["state"]["deskew"])
+            self.assertEqual(window.progress_store.get_run("processing", source, target)["state"]["levels"], 8)
+            self.assertLessEqual(len(np.unique(output)), 8)
             window.close()
 
             resumed = MainWindow(ProgressStore(database))
@@ -224,6 +255,7 @@ class GuiTests(unittest.TestCase):
                     resumed.start_batch()
                     self.wait_for(lambda: started.is_set() and resumed.worker is None)
                     self.assertTrue(resumed.deskew_checkbox.isChecked())
+                    self.assertEqual(resumed.levels_slider.value(), 8)
                     self.assertFalse(resumed.start_button.isEnabled())
                     release.set()
                     self.wait_for(lambda: resumed.preview_status.text() == "Vorschau bereit.")
@@ -259,6 +291,7 @@ class GuiTests(unittest.TestCase):
                 window.start_batch()
                 self.wait_for(lambda: window.worker is None)
             self.assertFalse(window.deskew_checkbox.isChecked())
+            self.assertEqual(window.levels_slider.value(), 2)
             self.assertTrue((target / "scan.pdf").is_file())
             window.close()
 

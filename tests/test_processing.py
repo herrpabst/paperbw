@@ -8,9 +8,11 @@ from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
+import pypdfium2 as pdfium
+from pypdf import PdfReader
 
 from batch import process_batch, validate_folders
-from image_processing import load_image, to_black_and_white
+from image_processing import load_image, process_image, to_black_and_white
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -28,6 +30,55 @@ class ProcessingTests(unittest.TestCase):
         self.assertEqual(output[150, 50], 255)
         self.assertEqual(output[150, 350], 255)
         self.assertTrue(np.all(to_black_and_white(image, 255) == 0))
+
+    def test_grayscale_levels_and_white_point(self):
+        gradient = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
+        image = np.repeat(gradient[:, :, None], 3, axis=2)
+        binary = process_image(image, 160, levels=2)
+        np.testing.assert_array_equal(binary, to_black_and_white(image, 160))
+        fine = process_image(image, 200, levels=256)
+        coarse = process_image(image, 200, levels=8)
+        lighter = process_image(image, 100, levels=256)
+        self.assertGreater(len(np.unique(fine)), 8)
+        self.assertLessEqual(len(np.unique(coarse)), 8)
+        self.assertTrue(np.all(lighter >= fine))
+        self.assertTrue(np.any(lighter > fine))
+        with self.assertRaises(ValueError):
+            process_image(image, 160, levels=1)
+
+    def test_grayscale_pdf_preserves_pixels_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "result.pdf"
+            pixels = np.tile(np.arange(256, dtype=np.uint8), (30, 1))
+            save_pdf(pixels, target, Event(), grayscale=True)
+            pdf = target.read_bytes()
+            page = PdfReader(target).pages[0]
+            self.assertEqual(page["/Resources"]["/XObject"]["/Im0"]["/BitsPerComponent"], 8)
+            self.assertEqual(page["/Resources"]["/XObject"]["/Im0"]["/ColorSpace"], "/DeviceGray")
+            np.testing.assert_array_equal(np.array(page.images[0].image), pixels)
+            with self.assertRaises(FileExistsError):
+                save_pdf(pixels, target, Event(), grayscale=True)
+            self.assertEqual(target.read_bytes(), pdf)
+            self.assertEqual(list(Path(directory).glob(".paperbw-*")), [])
+
+    def test_grayscale_pdf_renders_in_the_correct_orientation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "oriented.pdf"
+            pixels = np.full((300, 300), 255, dtype=np.uint8)
+            pixels[:150, :150] = 0
+            save_pdf(pixels, target, Event(), grayscale=True)
+            document = pdfium.PdfDocument(target)
+            try:
+                page = document[0]
+                try:
+                    rendered = np.array(page.render().to_pil().convert("L"))
+                    self.assertLess(rendered[10, 10], 10)
+                    self.assertGreater(rendered[-10, 10], 245)
+                    self.assertGreater(rendered[10, -10], 245)
+                finally:
+                    page.close()
+            finally:
+                document.close()
 
     def test_exif_orientation_is_applied(self):
         with tempfile.TemporaryDirectory() as directory:

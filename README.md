@@ -1,7 +1,7 @@
 # PaperB&W
 
 PaperB&W wandelt Dokumentfotos lokal und ohne Cloud-Dienste in einzelne
-schwarz-weiße PDFs für Paperless-ngx um.
+Graustufen- oder Schwarz-Weiß-PDFs für Paperless-ngx um.
 
 ## Bedienung
 
@@ -10,8 +10,11 @@ Die Anwendung enthält drei Tabs:
 ### Bildverarbeitung
 
 1. Quell- und Zielordner auswählen. Sie müssen unterschiedlich sein.
-2. Optional ein Testbild auswählen und mit dem Schieberegler den Schwellenwert
-   einstellen. **Begradigen** dreht Bilder nur bei eindeutig erkennbarer Neigung
+2. Optional ein Testbild auswählen. **Graustufen** bestimmt die Anzahl der
+   Helligkeitsstufen von 2 (nur Schwarz und Weiß) bis 256 (feine Graustufen,
+   Voreinstellung). **Helligkeit / S/W-Schwelle** steuert bei Graustufen den
+   Wert, ab dem Bildbereiche weiß werden; bei 2 Stufen ist es der bisherige
+   Schwarz-Weiß-Schwellenwert. **Begradigen** dreht Bilder nur bei eindeutig erkennbarer Neigung
    anhand von Textzeilen oder Blatträndern. Unsichere Bilder bleiben unverändert;
    es erfolgt keine perspektivische Entzerrung. Vorschau und Stapelverarbeitung
    verwenden dieselben Einstellungen.
@@ -80,7 +83,10 @@ Die Bildverarbeitung unterstützt JPG, JPEG, PNG, BMP, TIF und TIFF direkt im
 Quellordner; Unterordner werden nicht durchsucht. Bei mehrseitigen TIFF-Dateien
 wird die erste Seite verarbeitet. Je Datei entsteht ein PDF mit dem
 ursprünglichen Dateinamen und einer Bildseite. Die Bildauflösung bleibt
-erhalten; im PDF sind 300 dpi hinterlegt. EXIF-Drehungen werden berücksichtigt.
+erhalten; im PDF sind 300 dpi hinterlegt. Graustufen werden verlustfrei mit
+8 Bit pro Pixel gespeichert, Schwarz-Weiß mit 1 Bit. EXIF-Drehungen werden
+berücksichtigt. Fortgesetzte alte Vorgänge ohne Graustufeneinstellung verwenden
+weiterhin Schwarz-Weiß.
 
 Der Umbenennungs-Tab unterstützt JPG, JPEG, PNG, BMP, TIF, TIFF und PDF direkt
 im ausgewählten Ordner. Für die Vorschau werden Bilder verkleinert geladen;

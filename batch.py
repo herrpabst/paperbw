@@ -10,7 +10,7 @@ from typing import Callable
 from PIL import UnidentifiedImageError
 from pypdf import PdfReader
 
-from image_processing import SUPPORTED_EXTENSIONS, load_image, to_black_and_white
+from image_processing import SUPPORTED_EXTENSIONS, load_image, process_image
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -91,6 +91,7 @@ def process_batch(
     source: Path | None = None,
     resume: bool = False,
     deskew: bool = False,
+    levels: int = 2,
 ) -> BatchResult:
     succeeded = 0
     resumed = 0
@@ -188,10 +189,10 @@ def process_batch(
                         output_name=output.name,
                     )
                 break
-            binary = to_black_and_white(rgb, threshold, deskew=deskew)
+            processed = process_image(rgb, threshold, levels=levels, deskew=deskew)
             del rgb
-            save_pdf(binary, output, cancelled)
-            del binary
+            save_pdf(processed, output, cancelled, grayscale=levels > 2)
+            del processed
             output_stat = output.stat()
             if store is not None and source is not None:
                 store.put_item(

@@ -4,7 +4,17 @@ Ziel: Dokumente mit dem iPhone möglichst schnell erfassen, aufbereiten und in
 Paperless-ngx wiederfinden. PaperB&W soll dabei die Erfassung vereinfachen;
 Paperless-ngx bleibt zunächst das Archiv und übernimmt OCR und Volltextsuche.
 
-Die folgenden Punkte sind Vorschläge und noch keine zugesagten Funktionen.
+## Aktuelle Aufgaben
+
+- [x] Einstellbare Graustufen und bisherigen Schwarz-Weiß-Modus anbieten.
+- [ ] Verarbeitete Originalfotos im Zielordner sichern und beim Umbenennen
+  der zugehörigen PDFs mit umbenennen.
+- [ ] Die Oberfläche behutsam um passende Windows-98-Retro-Icons ergänzen.
+- [ ] Den zuletzt verwendeten Ordner für jeden Auswahlzweck getrennt merken.
+- [ ] iPhone-Import vereinfachen; Importweg und Umgang mit Duplikaten sind
+  noch zu klären.
+
+Die weiteren Punkte sind Vorschläge und noch keine zugesagten Funktionen.
 
 ## 1. iPhone-Import
 
@@ -31,7 +41,8 @@ Die folgenden Punkte sind Vorschläge und noch keine zugesagten Funktionen.
 
 ## 4. OCR und automatische Zuordnung
 
-- Schwarz-Weiß- und Graustufenverarbeitung hinsichtlich OCR-Qualität vergleichen.
+- Schwarz-Weiß- und einstellbare Graustufenverarbeitung hinsichtlich
+  OCR-Qualität, Dateigröße und Lesbarkeit vergleichen.
 - Datum und Absender aus erkanntem Text vorschlagen, aber nicht ungeprüft setzen.
 - Paperless' Posteingang für zu prüfende Dokumente verwenden und nach der
   Kontrolle entfernen, damit bestätigte Zuordnungen als Beispiele dienen können.

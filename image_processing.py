@@ -1,4 +1,4 @@
-"""Document image loading and deterministic black-and-white conversion."""
+"""Document image loading and deterministic grayscale conversion."""
 
 import math
 from pathlib import Path
@@ -189,10 +189,14 @@ def deskew_image(rgb: np.ndarray) -> np.ndarray:
     )
 
 
-def to_black_and_white(rgb: np.ndarray, threshold: int, deskew: bool = False) -> np.ndarray:
-    """Even out broad lighting variations before applying a fixed threshold."""
+def process_image(
+    rgb: np.ndarray, threshold: int, levels: int = 2, deskew: bool = False
+) -> np.ndarray:
+    """Normalize lighting, then produce either binary or quantized grayscale pixels."""
     if not 0 <= threshold <= 255:
         raise ValueError("Der Schwellenwert muss zwischen 0 und 255 liegen.")
+    if not 2 <= levels <= 256:
+        raise ValueError("Die Anzahl der Graustufen muss zwischen 2 und 256 liegen.")
 
     if deskew:
         rgb = deskew_image(rgb)
@@ -209,5 +213,16 @@ def to_black_and_white(rgb: np.ndarray, threshold: int, deskew: bool = False) ->
     background = np.maximum(background, 1)
     normalized = cv2.divide(gray, background, scale=255)
     contrasted = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8)).apply(normalized)
-    _, binary = cv2.threshold(contrasted, threshold, 255, cv2.THRESH_BINARY)
-    return binary
+    if levels == 2:
+        _, binary = cv2.threshold(contrasted, threshold, 255, cv2.THRESH_BINARY)
+        return binary
+
+    # The threshold is the luminance at which grayscale becomes paper white.
+    white_point = max(threshold, 1)
+    values = np.minimum(np.arange(256, dtype=np.float64) / white_point, 1.0)
+    palette = np.rint(np.rint(values * (levels - 1)) * 255 / (levels - 1)).astype(np.uint8)
+    return cv2.LUT(contrasted, palette)
+
+
+def to_black_and_white(rgb: np.ndarray, threshold: int, deskew: bool = False) -> np.ndarray:
+    return process_image(rgb, threshold, levels=2, deskew=deskew)
