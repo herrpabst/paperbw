@@ -541,6 +541,9 @@ class MainWindow(QMainWindow):
                 merge_worker.cancelled.set()
             event.ignore()
             return
+        for field in (self.source_edit, self.destination_edit):
+            if field.isModified():
+                field.editingFinished.emit()
         self.rename_tab.prepare_to_close()
         self.merge_tab.prepare_to_close()
         self.preview_timer.stop()

@@ -13,6 +13,8 @@ from PIL import Image
 import cv2
 import numpy as np
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from pypdf import PdfReader
 
 import main
@@ -63,7 +65,9 @@ class GuiTests(unittest.TestCase):
             preview_folder = root / "preview"
             for folder in (source, target, rename_folder, merge_folder, preview_folder):
                 folder.mkdir()
+            Image.new("RGB", (40, 60), "white").save(source / "input.png")
             Image.new("RGB", (40, 60), "white").save(rename_folder / "scan.png")
+            Image.new("RGB", (40, 60), "white").save(merge_folder / "merge.png")
             preview_path = preview_folder / "test.png"
             Image.new("RGB", (40, 60), "white").save(preview_path)
             database = root / "progress.sqlite3"
@@ -119,10 +123,100 @@ class GuiTests(unittest.TestCase):
             with patch("main.QFileDialog.getOpenFileName", return_value=("", "")) as dialog:
                 reopened.select_preview()
                 self.assertEqual(dialog.call_args.args[2], str(preview_folder))
-            self.assertEqual(reopened.source_edit.text(), "")
-            self.assertEqual(reopened.destination_edit.text(), "")
+            self.assertEqual(reopened.source_edit.text(), str(source))
+            self.assertEqual(reopened.destination_edit.text(), str(target))
+            self.assertEqual(reopened.rename_tab.folder_selector.path_edit.text(), str(rename_folder))
+            self.assertEqual(reopened.merge_tab.folder_selector.path_edit.text(), str(merge_folder))
             self.assertIsNone(reopened.preview_path)
+            self.assertIsNone(reopened.worker)
+            self.assertFalse(reopened.rename_tab.run_active)
+            self.assertTrue(reopened.rename_tab.preview_label.image.isNull())
+            self.assertEqual(reopened.merge_tab.file_list.count(), 0)
+            self.assertTrue(reopened.rename_tab.open_folder_button.isEnabled())
+            reopened.rename_tab.open_folder_button.click()
+            self.wait_for(lambda: not reopened.rename_tab.preview_label.busy)
+            self.assertTrue(reopened.rename_tab.run_active)
+            self.assertFalse(reopened.rename_tab.preview_label.image.isNull())
+            self.assertFalse(reopened.rename_tab.open_folder_button.isEnabled())
+            with patch("rename_tab.QMessageBox.information"):
+                reopened.rename_tab.cancel_run()
+            self.assertTrue(reopened.rename_tab.open_folder_button.isEnabled())
+            self.assertIsNotNone(reopened.merge_tab.folder_selector.open_button)
+            reopened.merge_tab.folder_selector.open_button.click()
+            self.assertEqual(reopened.merge_tab.file_list.item(0).text(), "merge.png")
+            with patch("main.QMessageBox.information"):
+                reopened.start_batch()
+                self.wait_for(lambda: reopened.worker is None)
+            self.assertTrue((target / "input.pdf").is_file())
             reopened.close()
+
+    def test_manually_edited_and_cleared_folders_are_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            database = root / "progress.sqlite3"
+            window = MainWindow(ProgressStore(database))
+            window.show()
+            for field, path in ((window.source_edit, source), (window.destination_edit, target)):
+                field.setFocus()
+                QTest.keyClicks(field, str(path))
+                if field is window.source_edit:
+                    QTest.keyClick(field, Qt.Key.Key_Return)
+            window.close()
+
+            reopened = MainWindow(ProgressStore(database))
+            reopened.show()
+            self.assertEqual(reopened.source_edit.text(), str(source))
+            self.assertEqual(reopened.destination_edit.text(), str(target))
+            reopened.source_edit.setFocus()
+            QTest.keyClick(reopened.source_edit, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+            QTest.keyClick(reopened.source_edit, Qt.Key.Key_Backspace)
+            QTest.keyClick(reopened.source_edit, Qt.Key.Key_Return)
+            reopened.close()
+
+            cleared = MainWindow(ProgressStore(database))
+            self.assertEqual(cleared.source_edit.text(), "")
+            self.assertEqual(cleared.destination_edit.text(), str(target))
+            cleared.close()
+
+    def test_unavailable_saved_folder_remains_visible_for_correction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ProgressStore(root / "state.sqlite3")
+            missing = root / "not-connected"
+            store.set_last_folder("processing.source", str(missing))
+            window = MainWindow(store)
+            self.assertEqual(window.source_edit.text(), str(missing))
+            with patch("main.QMessageBox.warning") as warning:
+                window.destination_edit.setText(str(root))
+                window.start_batch()
+            warning.assert_called_once()
+            self.assertIsNone(window.worker)
+            window.close()
+
+    def test_saved_document_folders_require_a_path_and_report_missing_folders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ProgressStore(root / "state.sqlite3")
+            empty = MainWindow(store)
+            self.assertFalse(empty.rename_tab.open_folder_button.isEnabled())
+            self.assertFalse(empty.merge_tab.folder_selector.open_button.isEnabled())
+            empty.close()
+
+            missing = root / "not-connected"
+            store.set_last_folder("rename.source", str(missing))
+            store.set_last_folder("merge.source", str(missing))
+            window = MainWindow(store)
+            with patch("rename_tab.QMessageBox.warning") as warning:
+                window.rename_tab.open_folder_button.click()
+                window.merge_tab.folder_selector.open_button.click()
+            self.assertEqual(warning.call_count, 2)
+            self.assertFalse(window.rename_tab.run_active)
+            self.assertEqual(window.merge_tab.file_list.count(), 0)
+            window.close()
 
     def test_folder_dialog_prefers_current_path_and_rejects_empty_rename_folder(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -370,6 +464,10 @@ class GuiTests(unittest.TestCase):
             Image.new("RGB", (40, 60), "white").save(image)
             stat = image.stat()
             store = ProgressStore(root / "progress.sqlite3")
+            store.set_last_folder("processing.source", str(source))
+            store.set_last_folder("processing.destination", str(target))
+            store.set_last_folder("rename.source", str(source))
+            store.set_last_folder("merge.source", str(source))
             for kind, destination in (("processing", target), ("rename", source)):
                 with self.subTest(kind=kind):
                     store.ensure_run(kind, source, destination)
@@ -388,16 +486,16 @@ class GuiTests(unittest.TestCase):
                         self.app.processEvents()
                         window = windows[0]
                         self.assertEqual(window.tabs.currentIndex(), 0)
-                        self.assertEqual(window.source_edit.text(), "")
-                        self.assertEqual(window.destination_edit.text(), "")
+                        self.assertEqual(window.source_edit.text(), str(source))
+                        self.assertEqual(window.destination_edit.text(), str(target))
                         self.assertIsNone(window.preview_path)
                         self.assertTrue(window.original_image.isNull())
                         self.assertTrue(window.binary_image.isNull())
-                        self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), "")
+                        self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), str(source))
                         self.assertEqual(window.rename_tab.new_name_edit.text(), "")
                         self.assertTrue(window.rename_tab.preview_label.image.isNull())
                         self.assertEqual(window.merge_tab.name_edit.text(), "")
-                        self.assertEqual(window.merge_tab.folder_selector.path_edit.text(), "")
+                        self.assertEqual(window.merge_tab.folder_selector.path_edit.text(), str(source))
                         self.assertTrue(window.merge_tab.preview.image.isNull())
                         self.assertIsNotNone(store.get_run(kind, source, destination))
                         return 0

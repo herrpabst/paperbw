@@ -28,7 +28,11 @@ Windows-Stil bleibt erhalten.
 Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
 Ordnerdialog gewählte Ort wird je Auswahlzweck getrennt gemerkt: Quell- und
 Zielordner der Bildverarbeitung, Testbild, Umbenennen und Zusammenfassen.
-Das gilt auch nach einem Neustart; die Felder bleiben dabei zunächst leer.
+Das gilt auch nach einem Neustart. Die zuletzt gewählten Quell- und Zielordner
+stehen dann direkt in den Feldern. In der Bildverarbeitung können sie geändert
+oder erneut verwendet werden; manuelle Änderungen werden nach Abschluss der
+Eingabe gespeichert. In den beiden anderen Reitern lädt **Öffnen** den
+angezeigten Quellordner, ohne ihn erneut suchen zu müssen.
 Für noch nicht verwendete Ordnerauswahlen dient der zuvor gemeinsam gespeicherte
 Ort als Ausgangspunkt, bis dort ein eigener Ort gewählt wird.
 
@@ -77,7 +81,8 @@ Früher begonnene Dokumentengruppen werden beim Öffnen ihres Ordners im neuen
 Reiter zur Fortsetzung angeboten.
 
 Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim Programmstart
-sind Ordner, Dateinamen und Vorschauen zunächst leer. Beim erneuten Öffnen
+werden keine Vorgänge oder Vorschauen automatisch geöffnet; die Ordnerfelder
+werden wie oben beschrieben vorbelegt. Beim erneuten Öffnen
 eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
 zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als

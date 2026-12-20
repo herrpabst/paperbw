@@ -55,12 +55,14 @@ class RenameTab(QWidget):
         layout.setSpacing(8)
 
         self.folder_selector = FolderSelector(
-            "Quellordner", self.store, history_key="rename.source", read_only=True
+            "Quellordner", self.store, history_key="rename.source", read_only=True, reopen=True
         )
         self.folder_selector.folder_selected.connect(
             lambda folder: self.start_with_folder(Path(folder))
         )
         self.select_folder_button = self.folder_selector.browse_button
+        assert self.folder_selector.open_button is not None
+        self.open_folder_button = self.folder_selector.open_button
         layout.addWidget(self.folder_selector)
 
         preview_group = QGroupBox("Dateivorschau")
@@ -339,6 +341,7 @@ class RenameTab(QWidget):
         self.progress.setRange(0, max(1, self.total_count))
         self.progress.setValue(self.total_count - len(self.pending_files))
         self.select_folder_button.setEnabled(False)
+        self.open_folder_button.setEnabled(False)
         self.show_current_file()
 
     def show_current_file(self) -> None:
@@ -566,6 +569,7 @@ class RenameTab(QWidget):
         self.run_active = True
         self.current_index = max(0, self.total_count - len(self.pending_files) - self.renamed_count - self.skipped_count)
         self.select_folder_button.setEnabled(False)
+        self.open_folder_button.setEnabled(False)
         self.show_current_file()
 
     def cancel_run(self) -> None:
@@ -601,6 +605,7 @@ class RenameTab(QWidget):
     def set_idle_state(self, message: str) -> None:
         self.current_file_label.setText("Aktuelle Datei: –")
         self.select_folder_button.setEnabled(True)
+        self.open_folder_button.setEnabled(bool(self.folder_selector.path_edit.text().strip()))
         self.new_name_edit.clear()
         self.new_name_edit.setEnabled(False)
         self.save_button.setEnabled(False)
