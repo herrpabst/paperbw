@@ -82,9 +82,17 @@ auf dem Zielrechner weder Python noch Internet. Der erste Start kann durch das
 Entpacken der Einzeldatei etwas länger dauern.
 
 Das Skript erstellt außerdem die Verknüpfung **PaperB&W** auf dem Desktop.
+Beim Start über diese Verknüpfung werden lokale Änderungen am Quellcode erkannt
+und die EXE bei Bedarf neu gebaut. Dazu müssen der Projektordner und seine
+Python-Umgebung vorhanden bleiben. Die erste Prüfung nach dieser Umstellung
+baut die EXE einmal neu. Wenn der Build fehlschlägt, wird eine Fehlermeldung
+angezeigt und die alte EXE nicht gestartet. Ein GitHub-Update wird nicht
+automatisch heruntergeladen. Die EXE kann weiterhin eigenständig auf anderen
+Rechnern verwendet werden, dort aber ohne automatische Neubauten.
 Eine bereits vorhandene Verknüpfung gleichen Namens wird nur aktualisiert,
-wenn sie auf dieselbe EXE zeigt. Nach dem Verschieben der EXE muss die
-Verknüpfung entsprechend angepasst werden.
+wenn sie zu diesem Projekt gehört. Nach dem Verschieben des Projektordners
+muss `build.bat` erneut ausgeführt und gegebenenfalls die alte Verknüpfung
+entfernt werden.
 
 `scanner.ico` ist lokal eingebunden und kann bei Bedarf mit
 `python generate_icon.py` aus Pillow neu erzeugt werden.

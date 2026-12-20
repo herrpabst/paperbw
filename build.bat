@@ -14,7 +14,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto :error
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean paperbw.spec
+".venv\Scripts\python.exe" launcher.py --build-only
 if errorlevel 1 goto :error
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0create_shortcut.ps1" -Executable "%~dp0dist\PaperB&W.exe"
 if errorlevel 1 goto :error
