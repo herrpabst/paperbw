@@ -90,6 +90,7 @@ def process_batch(
     store: ProgressStore | None = None,
     source: Path | None = None,
     resume: bool = False,
+    deskew: bool = False,
 ) -> BatchResult:
     succeeded = 0
     resumed = 0
@@ -187,7 +188,7 @@ def process_batch(
                         output_name=output.name,
                     )
                 break
-            binary = to_black_and_white(rgb, threshold)
+            binary = to_black_and_white(rgb, threshold, deskew=deskew)
             del rgb
             save_pdf(binary, output, cancelled)
             del binary

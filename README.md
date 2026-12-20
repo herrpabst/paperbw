@@ -11,7 +11,10 @@ Die Anwendung enthält drei Tabs:
 
 1. Quell- und Zielordner auswählen. Sie müssen unterschiedlich sein.
 2. Optional ein Testbild auswählen und mit dem Schieberegler den Schwellenwert
-   einstellen. Vorschau und Stapelverarbeitung verwenden dasselbe Verfahren.
+   einstellen. **Begradigen** dreht Bilder nur bei eindeutig erkennbarer Neigung
+   anhand von Textzeilen oder Blatträndern. Unsichere Bilder bleiben unverändert;
+   es erfolgt keine perspektivische Entzerrung. Vorschau und Stapelverarbeitung
+   verwenden dieselben Einstellungen.
 3. **VERARBEITUNG STARTEN** drücken. Mit **Abbrechen** wird nach dem aktuellen
    Verarbeitungsschritt gestoppt; fertige PDFs bleiben erhalten.
 

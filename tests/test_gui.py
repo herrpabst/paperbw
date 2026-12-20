@@ -3,12 +3,16 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PIL import Image
+import cv2
+import numpy as np
 from PySide6.QtWidgets import QApplication
+from pypdf import PdfReader
 
 import main
 from main import MainWindow
@@ -146,6 +150,7 @@ class GuiTests(unittest.TestCase):
             resumed = MainWindow(ProgressStore(database))
             resumed.source_edit.setText(str(source))
             resumed.destination_edit.setText(str(target))
+            resumed.deskew_checkbox.setChecked(True)
             with (
                 patch("main.choose_existing_run", return_value="resume"),
                 patch("main.QMessageBox.information"),
@@ -155,8 +160,107 @@ class GuiTests(unittest.TestCase):
                 self.wait_for(lambda: resumed.worker is None)
 
             self.assertEqual(resumed.batch_result.resumed, 1)
+            self.assertFalse(resumed.deskew_checkbox.isChecked())
             self.assertEqual((target / "scan.pdf").read_bytes(), first_pdf)
             resumed.close()
+
+    def test_deskew_preview_matches_batch_and_resume_restores_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            image = np.full((1000, 800, 3), 255, np.uint8)
+            for index in range(9):
+                cv2.putText(image, "Invoice 1234567 amount", (145, 200 + index * 70),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2, cv2.LINE_AA)
+            matrix = cv2.getRotationMatrix2D((400, 500), 4, 1)
+            image = cv2.warpAffine(image, matrix, (800, 1000), borderValue=(255, 255, 255))
+            path = source / "scan.png"
+            Image.fromarray(image).save(path)
+            database = root / "progress.sqlite3"
+            window = MainWindow(ProgressStore(database))
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            window.deskew_checkbox.setChecked(True)
+            window.preview_path = path
+            window.request_preview()
+            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            preview = window.binary_image
+            self.assertGreater(preview.width(), image.shape[1])
+            preview_pixels = np.frombuffer(preview.constBits(), dtype=np.uint8).reshape(
+                preview.height(), preview.bytesPerLine()
+            )[:, :preview.width()].copy()
+            with patch("main.QMessageBox.information"):
+                window.start_batch()
+                self.assertFalse(window.deskew_checkbox.isEnabled())
+                self.wait_for(lambda: window.worker is None)
+            output = np.array(PdfReader(target / "scan.pdf").pages[0].images[0].image.convert("L"))
+            np.testing.assert_array_equal(preview_pixels, output)
+            self.assertTrue(window.progress_store.get_run("processing", source, target)["state"]["deskew"])
+            window.close()
+
+            resumed = MainWindow(ProgressStore(database))
+            resumed.source_edit.setText(str(source))
+            resumed.destination_edit.setText(str(target))
+            resumed.preview_path = path
+            started = Event()
+            release = Event()
+            run_preview = main.PreviewTask.run
+
+            def wait_for_release(task):
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("Test timed out")
+                run_preview(task)
+
+            try:
+                with (
+                    patch("main.choose_existing_run", return_value="resume"),
+                    patch("main.QMessageBox.information"),
+                    patch.object(main.PreviewTask, "run", wait_for_release),
+                ):
+                    resumed.start_batch()
+                    self.wait_for(lambda: started.is_set() and resumed.worker is None)
+                    self.assertTrue(resumed.deskew_checkbox.isChecked())
+                    self.assertFalse(resumed.start_button.isEnabled())
+                    release.set()
+                    self.wait_for(lambda: resumed.preview_status.text() == "Vorschau bereit.")
+                    self.assertTrue(resumed.start_button.isEnabled())
+                    self.assertEqual(resumed.batch_result.resumed, 1)
+            finally:
+                release.set()
+                resumed.close()
+
+    def test_old_saved_processing_runs_resume_with_deskew_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            path = source / "scan.png"
+            Image.new("RGB", (40, 60), "white").save(path)
+            store = ProgressStore(root / "state.sqlite3")
+            store.ensure_run("processing", source, target, {"threshold": 160})
+            stat = path.stat()
+            store.put_item(
+                "processing", source, target, path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "failed",
+            )
+            window = MainWindow(store)
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            window.deskew_checkbox.setChecked(True)
+            with patch("main.choose_existing_run", return_value="resume"), patch(
+                "main.QMessageBox.information"
+            ):
+                window.start_batch()
+                self.wait_for(lambda: window.worker is None)
+            self.assertFalse(window.deskew_checkbox.isChecked())
+            self.assertTrue((target / "scan.pdf").is_file())
+            window.close()
 
     def test_application_startup_does_not_restore_saved_runs(self):
         with tempfile.TemporaryDirectory() as directory:
