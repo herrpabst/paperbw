@@ -33,6 +33,25 @@ class GuiTests(unittest.TestCase):
             time.sleep(0.01)
         self.app.processEvents()
 
+    def test_retro_icons_are_attached_to_the_primary_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
+            folder_buttons = [
+                *window.folder_buttons,
+                window.rename_tab.select_folder_button,
+                window.merge_tab.folder_selector.browse_button,
+            ]
+            folder_icon = folder_buttons[0].icon().cacheKey()
+            self.assertTrue(all(not button.icon().isNull() for button in folder_buttons))
+            self.assertTrue(all(button.icon().cacheKey() == folder_icon for button in folder_buttons))
+            for button in (
+                window.choose_image, window.start_button,
+                window.rename_tab.save_button, window.merge_tab.save_button,
+            ):
+                self.assertFalse(button.icon().isNull())
+                self.assertFalse(button.icon().pixmap(32, 32).isNull())
+            window.close()
+
     def test_folder_selectors_share_last_location_and_allow_copying(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

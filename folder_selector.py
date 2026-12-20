@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from progress_store import ProgressStore
+from retro_icons import retro_icon
 
 
 class FolderSelector(QWidget):
@@ -34,6 +35,7 @@ class FolderSelector(QWidget):
         self.path_edit.setReadOnly(read_only)
         row.addWidget(self.path_edit, 1)
         self.browse_button = QPushButton("Durchsuchen...")
+        self.browse_button.setIcon(retro_icon("folder"))
         self.browse_button.clicked.connect(self.select_folder)
         row.addWidget(self.browse_button)
         layout.addLayout(row)

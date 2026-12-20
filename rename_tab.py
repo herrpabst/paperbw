@@ -26,6 +26,7 @@ from folder_selector import FolderSelector
 from original_files import ORIGINALS_FOLDER, find_original, rename_with_original
 from progress_store import ProgressStore
 from resume_dialog import choose_existing_run
+from retro_icons import retro_icon
 from template_controls import TemplateControls
 
 
@@ -79,6 +80,7 @@ class RenameTab(QWidget):
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton("Speichern & Weiter")
+        self.save_button.setIcon(retro_icon("save"))
         self.save_button.clicked.connect(self.save_and_continue)
         self.save_button.setEnabled(False)
         buttons.addWidget(self.save_button)

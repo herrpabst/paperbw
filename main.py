@@ -37,6 +37,7 @@ from preview_canvas import PreviewCanvas
 from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
 from resume_dialog import choose_existing_run
+from retro_icons import retro_icon
 
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ class MainWindow(QMainWindow):
         preview_layout = QVBoxLayout(preview_group)
         controls = QHBoxLayout()
         self.choose_image = QPushButton("Testbild auswählen")
+        self.choose_image.setIcon(retro_icon("photo"))
         self.choose_image.clicked.connect(self.select_preview)
         controls.addWidget(self.choose_image)
         controls.addWidget(QLabel("Helligkeit / S/W-Schwelle:"))
@@ -243,7 +245,8 @@ class MainWindow(QMainWindow):
         self.status = QLabel("Bereit.")
         layout.addWidget(self.status)
         buttons = QHBoxLayout()
-        self.start_button = QPushButton("▶ VERARBEITUNG STARTEN")
+        self.start_button = QPushButton("VERARBEITUNG STARTEN")
+        self.start_button.setIcon(retro_icon("scanner"))
         self.start_button.setMinimumHeight(44)
         self.start_button.clicked.connect(self.start_batch)
         buttons.addWidget(self.start_button, 1)

@@ -5,7 +5,9 @@ Graustufen- oder Schwarz-Weiß-PDFs für Paperless-ngx um.
 
 ## Bedienung
 
-Die Anwendung enthält drei Tabs:
+Die Anwendung enthält drei Tabs. Wichtige Aktionen und Ordnerauswahlen
+verwenden eigene Pixel-Icons im Retro-Stil; der bestehende klassische
+Windows-Stil bleibt erhalten.
 
 ### Bildverarbeitung
 

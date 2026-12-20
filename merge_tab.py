@@ -18,6 +18,7 @@ from file_helpers import SelectAllLineEdit, list_supported_files, validate_new_n
 from file_preview import FilePreview
 from folder_selector import FolderSelector
 from progress_store import ProgressStore
+from retro_icons import retro_icon
 from template_controls import TemplateControls
 
 
@@ -131,6 +132,7 @@ class MergeTab(QWidget):
         self.delete_checkbox = QCheckBox("Ursprüngliche Dateien löschen")
         layout.addWidget(self.delete_checkbox)
         self.save_button = QPushButton("Speichern")
+        self.save_button.setIcon(retro_icon("merge"))
         self.save_button.clicked.connect(self.save)
         layout.addWidget(self.save_button)
         self.status = QLabel("Bitte einen Quellordner auswählen.")
