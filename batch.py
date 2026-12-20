@@ -29,6 +29,16 @@ class BatchResult:
     resumed: int = 0
 
 
+def list_source_images(source: Path) -> list[Path]:
+    if not source.is_dir():
+        raise ValueError("Der Quellordner ist ungültig oder nicht erreichbar.")
+    return sorted(
+        (path for path in source.iterdir()
+         if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS),
+        key=lambda path: path.name.casefold(),
+    )
+
+
 def validate_folders(
     source: Path, destination: Path, allow_existing: bool = False
 ) -> list[Path]:
@@ -39,11 +49,7 @@ def validate_folders(
     if os.path.samefile(source, destination):
         raise ValueError("Quellordner und Zielordner müssen unterschiedlich sein.")
 
-    images = sorted(
-        (path for path in source.iterdir()
-         if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS),
-        key=lambda path: path.name.casefold(),
-    )
+    images = list_source_images(source)
     if not images:
         raise ValueError("Im Quellordner wurden keine unterstützten Bilder gefunden.")
 

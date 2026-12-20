@@ -150,23 +150,23 @@ class PreviewCanvasTests(unittest.TestCase):
             Image.new("RGB", (40, 60), "white").save(second)
             window = MainWindow(ProgressStore(root / "state.sqlite3"))
             window.show()
-            window.preview_path = first
-            window.request_preview()
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
-            self.assertEqual(window.original_image.width(), 2400)
+            window.source_edit.setText(str(root))
+            self.wait_for(
+                lambda: window.preview_path == first and not window.preview_busy
+                and not window.preview_dirty and not window.binary_image.isNull()
+            )
             self.assertEqual(window.binary_image.width(), 2400)
-            for canvas in (window.original_label, window.binary_label):
-                self.wheel(canvas, 120)
-                self.assertGreater(canvas.zoom, 1.0)
-            window.slider.setValue(170)
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
-            self.assertGreater(window.original_label.zoom, 1.0)
+            self.wheel(window.binary_label, 120)
             self.assertGreater(window.binary_label.zoom, 1.0)
-            with patch("main.QFileDialog.getOpenFileName", return_value=(str(second), "")):
-                window.select_preview()
-            self.assertEqual(window.original_label.zoom, 1.0)
+            window.slider.setValue(170)
+            self.wait_for(lambda: not window.preview_busy and not window.preview_dirty)
+            self.assertGreater(window.binary_label.zoom, 1.0)
+            window.image_list.setCurrentRow(1)
             self.assertEqual(window.binary_label.zoom, 1.0)
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            self.wait_for(
+                lambda: window.preview_path == second and not window.preview_busy
+                and not window.preview_dirty and not window.binary_image.isNull()
+            )
             window.close()
 
     def test_file_preview_is_used_by_both_document_tabs(self):

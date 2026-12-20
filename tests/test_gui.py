@@ -36,6 +36,13 @@ class GuiTests(unittest.TestCase):
             time.sleep(0.01)
         self.app.processEvents()
 
+    def wait_for_preview(self, window):
+        self.wait_for(
+            lambda: window.preview_path is not None and not window.source_timer.isActive()
+            and not window.preview_busy and not window.preview_dirty
+            and not window.binary_image.isNull()
+        )
+
     def test_retro_icons_are_attached_to_the_primary_actions(self):
         with tempfile.TemporaryDirectory() as directory:
             window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
@@ -48,28 +55,25 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(all(not button.icon().isNull() for button in folder_buttons))
             self.assertTrue(all(button.icon().cacheKey() == folder_icon for button in folder_buttons))
             for button in (
-                window.choose_image, window.start_button,
+                window.start_button,
                 window.rename_tab.save_button, window.merge_tab.save_button,
             ):
                 self.assertFalse(button.icon().isNull())
                 self.assertFalse(button.icon().pixmap(32, 32).isNull())
             window.close()
 
-    def test_folder_and_preview_locations_are_independent_after_restart(self):
+    def test_folder_locations_are_independent_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "in"
             target = root / "out"
             rename_folder = root / "rename"
             merge_folder = root / "merge"
-            preview_folder = root / "preview"
-            for folder in (source, target, rename_folder, merge_folder, preview_folder):
+            for folder in (source, target, rename_folder, merge_folder):
                 folder.mkdir()
             Image.new("RGB", (40, 60), "white").save(source / "input.png")
             Image.new("RGB", (40, 60), "white").save(rename_folder / "scan.png")
             Image.new("RGB", (40, 60), "white").save(merge_folder / "merge.png")
-            preview_path = preview_folder / "test.png"
-            Image.new("RGB", (40, 60), "white").save(preview_path)
             database = root / "progress.sqlite3"
             window = MainWindow(ProgressStore(database))
 
@@ -93,12 +97,7 @@ class GuiTests(unittest.TestCase):
             ) as dialog:
                 window.merge_tab.folder_selector.browse_button.click()
                 self.assertEqual(dialog.call_args.args[2], "")
-            with patch(
-                "main.QFileDialog.getOpenFileName", return_value=(str(preview_path), "")
-            ) as dialog:
-                window.select_preview()
-                self.assertEqual(dialog.call_args.args[2], str(source))
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            self.wait_for_preview(window)
             self.wait_for(lambda: not rename.preview_label.busy)
             self.assertTrue(rename.folder_selector.path_edit.isReadOnly())
             rename.folder_selector.path_edit.selectAll()
@@ -120,14 +119,12 @@ class GuiTests(unittest.TestCase):
                 ) as dialog:
                     button.click()
                     self.assertEqual(dialog.call_args.args[2], str(expected))
-            with patch("main.QFileDialog.getOpenFileName", return_value=("", "")) as dialog:
-                reopened.select_preview()
-                self.assertEqual(dialog.call_args.args[2], str(preview_folder))
+            self.wait_for_preview(reopened)
             self.assertEqual(reopened.source_edit.text(), str(source))
             self.assertEqual(reopened.destination_edit.text(), str(target))
             self.assertEqual(reopened.rename_tab.folder_selector.path_edit.text(), str(rename_folder))
             self.assertEqual(reopened.merge_tab.folder_selector.path_edit.text(), str(merge_folder))
-            self.assertIsNone(reopened.preview_path)
+            self.assertEqual(reopened.preview_path, source / "input.png")
             self.assertIsNone(reopened.worker)
             self.assertFalse(reopened.rename_tab.run_active)
             self.assertTrue(reopened.rename_tab.preview_label.image.isNull())
@@ -270,14 +267,12 @@ class GuiTests(unittest.TestCase):
             target.mkdir()
             path = source / "test.png"
             Image.new("RGB", (200, 300), "white").save(path)
-            window = MainWindow()
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
             window.show()
             window.source_edit.setText(str(source))
             window.destination_edit.setText(str(target))
-            window.preview_path = path
-            window.request_preview()
             window.slider.setValue(170)
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            self.wait_for_preview(window)
             self.assertFalse(window.binary_image.isNull())
             self.assertTrue(window.start_button.isEnabled())
             with patch("main.QMessageBox.information") as success:
@@ -287,6 +282,219 @@ class GuiTests(unittest.TestCase):
             self.assertTrue((target / "test.pdf").is_file())
             window.close()
 
+    def test_source_list_keeps_one_selection_and_converts_all_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            Image.new("RGB", (80, 60), "white").save(source / "a.png")
+            Image.new("RGB", (80, 60), "black").save(source / "b.jpg")
+            (source / "ignored.pdf").write_bytes(b"not an image")
+            nested = source / "nested"
+            nested.mkdir()
+            Image.new("RGB", (80, 60), "white").save(nested / "hidden.png")
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.show()
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for_preview(window)
+            self.assertEqual(
+                [window.image_list.item(i).text() for i in range(window.image_list.count())],
+                ["a.png", "b.jpg"],
+            )
+            self.assertEqual(window.preview_path, source / "a.png")
+            self.assertEqual(len(window.image_list.selectedItems()), 1)
+            first = window.binary_image.copy()
+            item = window.image_list.item(1)
+            QTest.mouseClick(
+                window.image_list.viewport(), Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier, window.image_list.visualItemRect(item).center(),
+            )
+            self.wait_for_preview(window)
+            self.assertEqual(window.preview_path, source / "b.jpg")
+            self.assertNotEqual(window.binary_image, first)
+            window.image_list.clearSelection()
+            self.assertEqual(window.image_list.selectedItems(), [item])
+            QTest.mouseClick(
+                window.image_list.viewport(), Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.ControlModifier, window.image_list.visualItemRect(item).center(),
+            )
+            self.assertEqual(window.image_list.selectedItems(), [item])
+            QTest.keyClick(window.image_list, Qt.Key.Key_Up)
+            self.wait_for_preview(window)
+            self.assertEqual(window.preview_path, source / "a.png")
+            QTest.keyClick(window.image_list, Qt.Key.Key_Down)
+            self.wait_for_preview(window)
+            self.assertEqual(window.preview_path, source / "b.jpg")
+            self.assertTrue(window.start_button.isEnabled())
+            with patch("main.QMessageBox.information"):
+                window.start_button.click()
+                self.wait_for(lambda: window.worker is None)
+            self.assertTrue((target / "a.pdf").is_file())
+            self.assertTrue((target / "b.pdf").is_file())
+            window.close()
+
+    def test_source_change_ignores_outdated_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first_folder = root / "first"
+            second_folder = root / "second"
+            first_folder.mkdir()
+            second_folder.mkdir()
+            first = first_folder / "first.png"
+            second = second_folder / "second.png"
+            Image.new("RGB", (70, 50), "white").save(first)
+            Image.new("RGB", (40, 60), "black").save(second)
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            started = Event()
+            release = Event()
+            run_preview = main.PreviewTask.run
+
+            def wait_for_first(task):
+                if task.path == first:
+                    started.set()
+                    if not release.wait(5):
+                        raise RuntimeError("Test timed out")
+                run_preview(task)
+
+            try:
+                with patch.object(main.PreviewTask, "run", wait_for_first):
+                    window.source_edit.setText(str(first_folder))
+                    self.wait_for(started.is_set)
+                    window.source_edit.setText(str(second_folder))
+                    self.wait_for(lambda: window.preview_path == second)
+                    self.assertTrue(window.binary_image.isNull())
+                    release.set()
+                    self.wait_for_preview(window)
+                    self.assertEqual(window.preview_path, second)
+                    self.assertEqual(window.binary_image.width(), 40)
+            finally:
+                release.set()
+                window.close()
+
+    def test_changed_source_list_is_refreshed_before_processing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            Image.new("RGB", (40, 60), "white").save(source / "a.png")
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for_preview(window)
+            Image.new("RGB", (40, 60), "black").save(source / "b.png")
+            with patch("main.QMessageBox.information") as info:
+                window.start_button.click()
+            info.assert_called_once()
+            self.assertIsNone(window.worker)
+            self.assertEqual(window.image_list.count(), 2)
+            self.assertEqual(len(window.image_list.selectedItems()), 1)
+            self.assertFalse((target / "a.pdf").exists())
+            self.wait_for_preview(window)
+            window.close()
+
+    def test_removed_source_images_clear_the_list_before_processing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            image = source / "a.png"
+            Image.new("RGB", (40, 60), "white").save(image)
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for_preview(window)
+            image.unlink()
+            with patch("main.QMessageBox.information") as info:
+                window.start_button.click()
+            info.assert_called_once()
+            self.assertEqual(window.image_list.count(), 0)
+            self.assertIsNone(window.preview_path)
+            self.assertFalse(window.start_button.isEnabled())
+            self.assertIsNone(window.worker)
+            window.close()
+
+    def test_empty_and_unavailable_sources_show_a_hint_and_disable_processing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "empty"
+            source.mkdir()
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.source_edit.setText(str(root / "missing"))
+            self.wait_for(lambda: not window.source_timer.isActive())
+            self.assertIn("nicht verfügbar", window.binary_label.text())
+            self.assertFalse(window.start_button.isEnabled())
+            window.source_edit.setText(str(source))
+            self.wait_for(lambda: not window.source_timer.isActive())
+            self.assertIn("keine unterstützten Bilder", window.binary_label.text())
+            self.assertFalse(window.start_button.isEnabled())
+            window.source_edit.clear()
+            self.assertIn("Quellordner auswählen", window.binary_label.text())
+            self.assertEqual(window.image_list.count(), 0)
+            window.close()
+
+    def test_failed_preview_does_not_prevent_processing_other_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            (source / "a.png").write_bytes(b"not an image")
+            Image.new("RGB", (40, 60), "white").save(source / "b.png")
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for(
+                lambda: window.preview_path == source / "a.png"
+                and not window.preview_busy and not window.preview_dirty
+            )
+            self.assertIn("Vorschau fehlgeschlagen", window.preview_status.text())
+            self.assertTrue(window.start_button.isEnabled())
+            with patch("main.QMessageBox.warning") as warning:
+                window.start_button.click()
+                self.wait_for(lambda: window.worker is None)
+            warning.assert_called_once()
+            self.assertTrue((target / "b.pdf").is_file())
+            window.close()
+
+    def test_closing_during_batch_requests_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            Image.new("RGB", (40, 60), "white").save(source / "a.png")
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.show()
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for_preview(window)
+            started = Event()
+            cancelled = Event()
+
+            def wait_for_cancel(_images, _destination, _threshold, cancel, *_args):
+                started.set()
+                if not cancel.wait(5):
+                    raise RuntimeError("Test timed out")
+                cancelled.set()
+                return main.BatchResult(0, 0, True, [])
+
+            with patch("main.process_batch", wait_for_cancel):
+                window.start_button.click()
+                self.wait_for(started.is_set)
+                window.close()
+                self.wait_for(lambda: window.worker is None)
+            self.assertTrue(cancelled.is_set())
+            self.assertFalse(window.isVisible())
+
     def test_grayscale_slider_updates_preview_and_selects_binary_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -294,9 +502,8 @@ class GuiTests(unittest.TestCase):
             gradient = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
             Image.fromarray(gradient).convert("RGB").save(path)
             window = MainWindow(ProgressStore(root / "state.sqlite3"))
-            window.preview_path = path
-            window.request_preview()
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            window.source_edit.setText(str(root))
+            self.wait_for_preview(window)
             image = window.binary_image
             pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
                 image.height(), image.bytesPerLine()
@@ -304,7 +511,7 @@ class GuiTests(unittest.TestCase):
             self.assertGreater(len(np.unique(pixels)), 2)
 
             window.levels_slider.setValue(2)
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            self.wait_for_preview(window)
             image = window.binary_image
             pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
                 image.height(), image.bytesPerLine()
@@ -370,9 +577,7 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(window.levels_slider.value(), 256)
             window.levels_slider.setValue(8)
             window.deskew_checkbox.setChecked(True)
-            window.preview_path = path
-            window.request_preview()
-            self.wait_for(lambda: window.preview_status.text() == "Vorschau bereit.")
+            self.wait_for_preview(window)
             preview = window.binary_image
             self.assertGreater(preview.width(), image.shape[1])
             preview_pixels = np.frombuffer(preview.constBits(), dtype=np.uint8).reshape(
@@ -393,7 +598,6 @@ class GuiTests(unittest.TestCase):
             resumed = MainWindow(ProgressStore(database))
             resumed.source_edit.setText(str(source))
             resumed.destination_edit.setText(str(target))
-            resumed.preview_path = path
             started = Event()
             release = Event()
             run_preview = main.PreviewTask.run
@@ -416,7 +620,7 @@ class GuiTests(unittest.TestCase):
                     self.assertEqual(resumed.levels_slider.value(), 8)
                     self.assertFalse(resumed.start_button.isEnabled())
                     release.set()
-                    self.wait_for(lambda: resumed.preview_status.text() == "Vorschau bereit.")
+                    self.wait_for_preview(resumed)
                     self.assertTrue(resumed.start_button.isEnabled())
                     self.assertEqual(resumed.batch_result.resumed, 1)
             finally:
@@ -488,9 +692,8 @@ class GuiTests(unittest.TestCase):
                         self.assertEqual(window.tabs.currentIndex(), 0)
                         self.assertEqual(window.source_edit.text(), str(source))
                         self.assertEqual(window.destination_edit.text(), str(target))
-                        self.assertIsNone(window.preview_path)
-                        self.assertTrue(window.original_image.isNull())
-                        self.assertTrue(window.binary_image.isNull())
+                        self.wait_for_preview(window)
+                        self.assertEqual(window.preview_path, image)
                         self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), str(source))
                         self.assertEqual(window.rename_tab.new_name_edit.text(), "")
                         self.assertTrue(window.rename_tab.preview_label.image.isNull())

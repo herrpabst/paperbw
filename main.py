@@ -12,12 +12,13 @@ from PySide6.QtGui import QColor, QFont, QImage, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QFileDialog,
-    QGridLayout,
+    QAbstractItemView,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -29,8 +30,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
-from folder_selector import FolderSelector, initial_folder, remember_folder
+from batch import (
+    BatchResult, describe_error, is_valid_pdf, list_source_images, process_batch, validate_folders,
+)
+from folder_selector import FolderSelector
 from image_processing import load_image, process_image
 from merge_tab import MergeTab
 from preview_canvas import PreviewCanvas
@@ -45,7 +48,7 @@ logger.addHandler(logging.NullHandler())
 
 
 class PreviewSignals(QObject):
-    finished = Signal(int, QImage, QImage, str)
+    finished = Signal(int, QImage, str)
 
 
 def preview_image(array) -> QImage:
@@ -83,12 +86,10 @@ class PreviewTask(QRunnable):
             processed = process_image(
                 original, self.threshold, levels=self.levels, deskew=self.deskew
             )
-            self.signals.finished.emit(
-                self.generation, preview_image(original), preview_image(processed), ""
-            )
+            self.signals.finished.emit(self.generation, preview_image(processed), "")
         except Exception as error:
             logger.exception("Could not load preview for %s", self.path)
-            self.signals.finished.emit(self.generation, QImage(), QImage(), describe_error(error))
+            self.signals.finished.emit(self.generation, QImage(), describe_error(error))
 
 
 class BatchWorker(QThread):
@@ -159,6 +160,10 @@ class MainWindow(QMainWindow):
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(200)
         self.preview_timer.timeout.connect(self.start_preview)
+        self.source_timer = QTimer(self)
+        self.source_timer.setSingleShot(True)
+        self.source_timer.setInterval(300)
+        self.source_timer.timeout.connect(self.refresh_source_images)
         self.worker: BatchWorker | None = None
         self.batch_result: BatchResult | None = None
         self.closing = False
@@ -186,17 +191,28 @@ class MainWindow(QMainWindow):
         self.source_edit = self.add_folder_row(
             layout, "Quellordner (Ordner mit den Originalfotos)", "processing.source"
         )
-        self.destination_edit = self.add_folder_row(
-            layout, "Zielordner (Hier werden die fertigen Bilder gespeichert)", "processing.destination"
-        )
+        content = QHBoxLayout()
+        list_group = QGroupBox("Bilder im Quellordner")
+        list_layout = QVBoxLayout(list_group)
+        self.image_list = QListWidget()
+        self.image_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.image_list.currentItemChanged.connect(self.preview_current)
+        self.image_list.itemSelectionChanged.connect(self.ensure_image_selection)
+        list_layout.addWidget(self.image_list)
+        content.addWidget(list_group, 1)
 
-        preview_group = QGroupBox("Testvorschau")
+        preview_group = QGroupBox("Ergebnisvorschau")
         preview_layout = QVBoxLayout(preview_group)
+        self.binary_label = self.make_preview_label()
+        preview_layout.addWidget(self.binary_label, 1)
+        self.preview_status = QLabel()
+        self.preview_status.setWordWrap(True)
+        self.preview_status.hide()
+        preview_layout.addWidget(self.preview_status)
+        content.addWidget(preview_group, 2)
+        layout.addLayout(content, 1)
+
         controls = QHBoxLayout()
-        self.choose_image = QPushButton("Testbild auswählen")
-        self.choose_image.setIcon(retro_icon("photo"))
-        self.choose_image.clicked.connect(self.select_preview)
-        controls.addWidget(self.choose_image)
         controls.addWidget(QLabel("Helligkeit / S/W-Schwelle:"))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 255)
@@ -206,7 +222,7 @@ class MainWindow(QMainWindow):
         self.threshold_label = QLabel("160")
         self.threshold_label.setMinimumWidth(28)
         controls.addWidget(self.threshold_label)
-        preview_layout.addLayout(controls)
+        layout.addLayout(controls)
 
         levels_controls = QHBoxLayout()
         levels_controls.addWidget(QLabel("Graustufen:"))
@@ -218,46 +234,29 @@ class MainWindow(QMainWindow):
         self.levels_label = QLabel("256")
         self.levels_label.setMinimumWidth(100)
         levels_controls.addWidget(self.levels_label)
-        preview_layout.addLayout(levels_controls)
-
-        previews = QGridLayout()
-        previews.addWidget(QLabel("Originalbild"), 0, 0)
-        previews.addWidget(QLabel("Ergebnis"), 0, 1)
-        self.original_label = self.make_preview_label()
-        self.binary_label = self.make_preview_label()
-        previews.addWidget(self.original_label, 1, 0)
-        previews.addWidget(self.binary_label, 1, 1)
-        previews.setColumnStretch(0, 1)
-        previews.setColumnStretch(1, 1)
-        previews.setRowStretch(1, 1)
-        preview_layout.addLayout(previews, 1)
+        layout.addLayout(levels_controls)
+        self.destination_edit = self.add_folder_row(
+            layout, "Zielordner (Hier werden die fertigen Bilder gespeichert)", "processing.destination"
+        )
         self.deskew_checkbox = QCheckBox("Begradigen (nur bei sicherer Erkennung)")
         self.deskew_checkbox.toggled.connect(self.deskew_changed)
-        preview_layout.addWidget(self.deskew_checkbox)
-        self.preview_status = QLabel("Bitte ein Testbild auswählen.")
-        preview_layout.addWidget(self.preview_status)
-        layout.addWidget(preview_group, 1)
+        layout.addWidget(self.deskew_checkbox)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         layout.addWidget(self.progress)
-        self.status = QLabel("Bereit.")
-        layout.addWidget(self.status)
-        buttons = QHBoxLayout()
-        self.start_button = QPushButton("VERARBEITUNG STARTEN")
+        self.start_button = QPushButton("ALLE BILDER IN PDFS UMWANDELN")
         self.start_button.setIcon(retro_icon("scanner"))
         self.start_button.setMinimumHeight(44)
         self.start_button.clicked.connect(self.start_batch)
-        buttons.addWidget(self.start_button, 1)
-        self.cancel_button = QPushButton("Abbrechen")
-        self.cancel_button.setMinimumHeight(44)
-        self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(self.cancel_batch)
-        buttons.addWidget(self.cancel_button)
-        layout.addLayout(buttons)
-        self.original_image = QImage()
+        self.start_button.setEnabled(False)
+        layout.addWidget(self.start_button)
         self.binary_image = QImage()
+        self.binary_label.clear_image("Bitte einen Quellordner auswählen.")
+        self.source_edit.textChanged.connect(self.source_changed)
+        self.source_edit.editingFinished.connect(self.refresh_source_images)
+        self.source_timer.start(0)
 
     def add_folder_row(self, layout: QVBoxLayout, title: str, history_key: str) -> QLineEdit:
         selector = FolderSelector(title, self.progress_store, history_key=history_key, parent=self)
@@ -272,27 +271,96 @@ class MainWindow(QMainWindow):
         label.setMinimumSize(200, 160)
         return label
 
-    def select_preview(self) -> None:
-        current = str(self.preview_path.parent) if self.preview_path else ""
-        initial = initial_folder(
-            self.progress_store, "processing.preview", self, current,
-            self.source_edit.text().strip(), legacy_fallback=False,
+    def source_changed(self, text: str) -> None:
+        self.source_timer.stop()
+        self.preview_timer.stop()
+        self.preview_generation += 1
+        self.preview_dirty = False
+        self.preview_path = None
+        self.binary_image = QImage()
+        self.image_list.blockSignals(True)
+        try:
+            self.image_list.clear()
+        finally:
+            self.image_list.blockSignals(False)
+        self.preview_status.hide()
+        self.binary_label.clear_image(
+            "Quellordner wird geladen..." if text.strip() else "Bitte einen Quellordner auswählen."
         )
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Testbild auswählen",
-            initial,
-            "Bilder (*.jpg *.jpeg *.png *.bmp *.tif *.tiff);;Alle Dateien (*)",
+        self.start_button.setEnabled(False)
+        if text.strip():
+            self.source_timer.start()
+
+    def refresh_source_images(self) -> None:
+        self.source_timer.stop()
+        source_text = self.source_edit.text().strip()
+        previous = self.preview_path
+        self.preview_timer.stop()
+        self.preview_generation += 1
+        self.preview_dirty = False
+        self.preview_path = None
+        self.binary_image = QImage()
+        self.image_list.blockSignals(True)
+        try:
+            self.image_list.clear()
+            if not source_text:
+                message = "Bitte einen Quellordner auswählen."
+            else:
+                try:
+                    images = list_source_images(Path(source_text))
+                except (OSError, ValueError) as error:
+                    logger.warning("Could not list source folder %s: %s", source_text, error)
+                    message = f"Quellordner nicht verfügbar:\n{error}"
+                else:
+                    for path in images:
+                        item = QListWidgetItem(path.name)
+                        item.setData(Qt.ItemDataRole.UserRole, str(path))
+                        self.image_list.addItem(item)
+                    message = "Im Quellordner wurden keine unterstützten Bilder gefunden."
+        finally:
+            self.image_list.blockSignals(False)
+        self.preview_status.hide()
+        self.binary_label.clear_image(message)
+        if self.image_list.count():
+            row = next(
+                (index for index in range(self.image_list.count())
+                 if Path(self.image_list.item(index).data(Qt.ItemDataRole.UserRole)) == previous),
+                0,
+            )
+            self.image_list.setCurrentRow(row)
+        self.update_start_enabled()
+
+    def ensure_image_selection(self) -> None:
+        if self.image_list.count() and not self.image_list.selectedItems():
+            current = self.image_list.currentItem() or self.image_list.item(0)
+            current.setSelected(True)
+
+    def preview_current(self, current: QListWidgetItem | None, previous: QListWidgetItem | None) -> None:
+        if current is None:
+            return
+        path = Path(current.data(Qt.ItemDataRole.UserRole))
+        if self.preview_path != path:
+            self.binary_label.clear_image("Vorschau wird berechnet...")
+            self.binary_image = QImage()
+        self.preview_path = path
+        self.request_preview()
+
+    def update_start_enabled(self) -> None:
+        self.start_button.setEnabled(
+            self.worker is None and self.preview_path is not None
+            and not self.source_timer.isActive() and not self.preview_busy and not self.preview_dirty
         )
-        if path:
-            remember_folder(self.progress_store, "processing.preview", str(Path(path).parent), self)
-            if self.preview_path != Path(path):
-                self.original_label.clear_image("Vorschau wird berechnet...")
-                self.binary_label.clear_image("Vorschau wird berechnet...")
-                self.original_image = QImage()
-                self.binary_image = QImage()
-            self.preview_path = Path(path)
-            self.request_preview()
+
+    def source_list_matches(self, images: list[Path], listed: list[Path]) -> bool:
+        if images == listed:
+            return True
+        self.refresh_source_images()
+        QMessageBox.information(
+            self, "Quellordner aktualisiert",
+            "Der Inhalt des Quellordners hat sich geändert. "
+            "Die Liste wurde aktualisiert; bitte die Umwandlung erneut starten.",
+        )
+        return False
 
     def threshold_changed(self, value: int) -> None:
         self.threshold_label.setText(str(value))
@@ -313,6 +381,7 @@ class MainWindow(QMainWindow):
         self.preview_dirty = True
         self.start_button.setEnabled(False)
         self.preview_status.setText("Vorschau wird berechnet...")
+        self.preview_status.show()
         self.preview_timer.start()
 
     def start_preview(self) -> None:
@@ -328,28 +397,28 @@ class MainWindow(QMainWindow):
         self.preview_task.signals.finished.connect(self.preview_finished)
         self.preview_pool.start(self.preview_task)
 
-    def preview_finished(self, generation: int, original: QImage, binary: QImage, error: str) -> None:
+    def preview_finished(self, generation: int, binary: QImage, error: str) -> None:
         self.preview_busy = False
         self.preview_task = None
         if generation == self.preview_generation:
             if error:
-                self.original_image = QImage()
                 self.binary_image = QImage()
-                self.original_label.clear_image("Keine Vorschau")
                 self.binary_label.clear_image("Keine Vorschau")
                 self.preview_status.setText(f"Vorschau fehlgeschlagen: {error}")
+                self.preview_status.show()
             else:
-                self.original_image = original
                 self.binary_image = binary
-                self.original_label.set_image(original, reset_view=False)
                 self.binary_label.set_image(binary, reset_view=False)
-                self.preview_status.setText("Vorschau bereit.")
+                self.preview_status.clear()
+                self.preview_status.hide()
         if self.preview_dirty:
             self.preview_timer.start()
-        elif self.worker is None:
-            self.start_button.setEnabled(True)
+        else:
+            self.update_start_enabled()
 
     def start_batch(self) -> None:
+        if self.source_timer.isActive():
+            self.refresh_source_images()
         source_text = self.source_edit.text().strip()
         destination_text = self.destination_edit.text().strip()
         if not source_text or not destination_text:
@@ -357,10 +426,24 @@ class MainWindow(QMainWindow):
             return
         source = Path(source_text)
         destination = Path(destination_text)
+        listed = [
+            Path(self.image_list.item(index).data(Qt.ItemDataRole.UserRole))
+            for index in range(self.image_list.count())
+        ]
+        try:
+            images = list_source_images(source)
+        except (ValueError, OSError) as error:
+            self.refresh_source_images()
+            QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
+            return
+        if not self.source_list_matches(images, listed):
+            return
         try:
             images = validate_folders(source, destination, allow_existing=True)
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
+            return
+        if not self.source_list_matches(images, listed):
             return
 
         existing = self.progress_store.get_run("processing", source, destination)
@@ -413,7 +496,9 @@ class MainWindow(QMainWindow):
                 return
             if action == "reset":
                 self.progress_store.reset_run("processing", source, destination)
-                self.status.setText("Gespeicherter Vorgang wurde zurückgesetzt.")
+                QMessageBox.information(
+                    self, "Vorgang zurückgesetzt", "Der gespeicherte Vorgang wurde zurückgesetzt."
+                )
                 return
             resume = action == "resume"
             if action == "new":
@@ -433,6 +518,8 @@ class MainWindow(QMainWindow):
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
             return
+        if not self.source_list_matches(images, listed):
+            return
 
         self.progress_store.ensure_run(
             "processing",
@@ -448,12 +535,11 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, len(images))
         self.progress.setValue(0)
         self.start_button.setEnabled(False)
-        self.cancel_button.setEnabled(True)
         self.source_edit.setEnabled(False)
         self.destination_edit.setEnabled(False)
         for button in self.folder_buttons:
             button.setEnabled(False)
-        self.choose_image.setEnabled(False)
+        self.image_list.setEnabled(False)
         self.slider.setEnabled(False)
         self.levels_slider.setEnabled(False)
         self.deskew_checkbox.setEnabled(False)
@@ -475,13 +561,10 @@ class MainWindow(QMainWindow):
 
     def batch_progress(self, index: int, total: int, name: str) -> None:
         self.progress.setValue(index - 1)
-        self.status.setText(f"Verarbeite Bild {index} von {total}: {name}")
 
     def cancel_batch(self) -> None:
         if self.worker:
             self.worker.cancelled.set()
-            self.cancel_button.setEnabled(False)
-            self.status.setText("Abbruch angefordert – aktueller Schritt wird beendet...")
 
     def batch_complete(self, result: BatchResult) -> None:
         self.batch_result = result
@@ -493,16 +576,15 @@ class MainWindow(QMainWindow):
         if self.closing:
             self.close()
             return
-        self.start_button.setEnabled(not self.preview_busy and not self.preview_dirty)
-        self.cancel_button.setEnabled(False)
         self.source_edit.setEnabled(True)
         self.destination_edit.setEnabled(True)
         for button in self.folder_buttons:
             button.setEnabled(True)
-        self.choose_image.setEnabled(True)
+        self.image_list.setEnabled(True)
         self.slider.setEnabled(True)
         self.levels_slider.setEnabled(True)
         self.deskew_checkbox.setEnabled(True)
+        self.update_start_enabled()
         if result is None or worker is None:
             QMessageBox.critical(self, "Fehler", "Die Verarbeitung wurde unerwartet beendet.")
             return
@@ -518,13 +600,10 @@ class MainWindow(QMainWindow):
             if len(result.errors) > 5:
                 details += f"\n... und {len(result.errors) - 5} weitere."
         if result.cancelled:
-            self.status.setText("Verarbeitung abgebrochen.")
             QMessageBox.information(self, "Abgebrochen", "ABGEBROCHEN – Verarbeitung wurde vom Benutzer gestoppt.\n\n" + details)
         elif result.failed:
-            self.status.setText("Verarbeitung mit Fehlern beendet.")
             QMessageBox.warning(self, "Verarbeitung mit Fehlern", "Die Verarbeitung wurde mit Fehlern beendet.\n\n" + details)
         else:
-            self.status.setText("Verarbeitung erfolgreich abgeschlossen.")
             QMessageBox.information(self, "Erfolg", "SUCCESS – Verarbeitung erfolgreich abgeschlossen!\n\n" + details)
 
     def closeEvent(self, event) -> None:
@@ -546,6 +625,7 @@ class MainWindow(QMainWindow):
                 field.editingFinished.emit()
         self.rename_tab.prepare_to_close()
         self.merge_tab.prepare_to_close()
+        self.source_timer.stop()
         self.preview_timer.stop()
         self.preview_pool.waitForDone()
         event.accept()

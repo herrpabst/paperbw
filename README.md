@@ -11,8 +11,10 @@ Windows-Stil bleibt erhalten.
 
 ### Bildverarbeitung
 
-1. Quell- und Zielordner auswählen. Sie müssen unterschiedlich sein.
-2. Optional ein Testbild auswählen. **Graustufen** bestimmt die Anzahl der
+1. Einen Quellordner auswählen. Die unterstützten Bilder werden alphabetisch
+   aufgelistet und das erste Bild automatisch für die Ergebnisvorschau
+   ausgewählt. Ein anderes Bild kann einzeln angeklickt werden.
+2. **Graustufen** bestimmt die Anzahl der
    Helligkeitsstufen von 2 (nur Schwarz und Weiß) bis 256 (feine Graustufen,
    Voreinstellung). **Helligkeit / S/W-Schwelle** steuert bei Graustufen den
    Wert, ab dem Bildbereiche weiß werden; bei 2 Stufen ist es der bisherige
@@ -20,14 +22,18 @@ Windows-Stil bleibt erhalten.
    anhand von Textzeilen oder Blatträndern. Unsichere Bilder bleiben unverändert;
    es erfolgt keine perspektivische Entzerrung. Vorschau und Stapelverarbeitung
    verwenden dieselben Einstellungen.
-3. **VERARBEITUNG STARTEN** drücken. Mit **Abbrechen** wird nach dem aktuellen
-   Verarbeitungsschritt gestoppt; fertige PDFs bleiben erhalten. Im Zielordner
+3. Einen anderen Zielordner auswählen und **ALLE BILDER IN PDFS UMWANDELN**
+   drücken. Das ausgewählte Bild dient nur der Vorschau; verarbeitet werden
+   alle Bilder im Quellordner. Wenn sich der Ordnerinhalt vor dem Start geändert
+   hat, wird die Liste aktualisiert und die Umwandlung muss erneut gestartet
+   werden. Beim Schließen während der Verarbeitung wird nach dem aktuellen
+   Schritt gestoppt; fertige PDFs bleiben erhalten. Im Zielordner
    wird ein Unterordner `Originale` angelegt, der unveränderte Kopien der
    verarbeiteten Fotos unter ihren ursprünglichen Dateinamen enthält.
 
 Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
 Ordnerdialog gewählte Ort wird je Auswahlzweck getrennt gemerkt: Quell- und
-Zielordner der Bildverarbeitung, Testbild, Umbenennen und Zusammenfassen.
+Zielordner der Bildverarbeitung, Umbenennen und Zusammenfassen.
 Das gilt auch nach einem Neustart. Die zuletzt gewählten Quell- und Zielordner
 stehen dann direkt in den Feldern. In der Bildverarbeitung können sie geändert
 oder erneut verwendet werden; manuelle Änderungen werden nach Abschluss der
@@ -81,8 +87,9 @@ Früher begonnene Dokumentengruppen werden beim Öffnen ihres Ordners im neuen
 Reiter zur Fortsetzung angeboten.
 
 Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim Programmstart
-werden keine Vorgänge oder Vorschauen automatisch geöffnet; die Ordnerfelder
-werden wie oben beschrieben vorbelegt. Beim erneuten Öffnen
+werden die Ordnerfelder wie oben beschrieben vorbelegt. Die Bildverarbeitung
+zeigt das erste unterstützte Bild des gespeicherten Quellordners automatisch
+in der Vorschau; die anderen Vorgänge bleiben zunächst geschlossen. Beim erneuten Öffnen
 eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
 zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als
