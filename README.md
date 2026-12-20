@@ -15,8 +15,9 @@ Windows-Stil bleibt erhalten.
    aufgelistet und das erste Bild automatisch für die Ergebnisvorschau
    ausgewählt. Ein anderes Bild kann einzeln angeklickt werden.
 2. **Graustufen** bestimmt die Anzahl der
-   Helligkeitsstufen von 2 (nur Schwarz und Weiß) bis 256 (feine Graustufen,
-   Voreinstellung). **Helligkeit / S/W-Schwelle** steuert bei Graustufen den
+   Helligkeitsstufen von 2 (Schwarz-Weiß, Voreinstellung) bis 256 (feine
+   Graustufen). Der Regler springt von 2 auf 8 und danach in Achterschritten.
+   **Helligkeit / S/W-Schwelle** steuert bei Graustufen den
    Wert, ab dem Bildbereiche weiß werden; bei 2 Stufen ist es der bisherige
    Schwarz-Weiß-Schwellenwert. **Begradigen** dreht Bilder nur bei eindeutig erkennbarer Neigung
    anhand von Textzeilen oder Blatträndern. Unsichere Bilder bleiben unverändert;

@@ -12,8 +12,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PIL import Image
 import cv2
 import numpy as np
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QLabel, QStyle, QStyleOptionSlider
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from pypdf import PdfReader
 
@@ -508,16 +508,76 @@ class GuiTests(unittest.TestCase):
             pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
                 image.height(), image.bytesPerLine()
             )[:, :image.width()].copy()
-            self.assertGreater(len(np.unique(pixels)), 2)
+            self.assertEqual(set(np.unique(pixels)), {0, 255})
+            self.assertEqual(window.levels_label.text(), "2 (Schwarz-Weiß)")
 
-            window.levels_slider.setValue(2)
+            QTest.keyClick(window.levels_slider, Qt.Key.Key_Right)
             self.wait_for_preview(window)
+            self.assertEqual(window.levels_slider.value(), 8)
             image = window.binary_image
             pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
                 image.height(), image.bytesPerLine()
             )[:, :image.width()]
-            self.assertEqual(set(np.unique(pixels)), {0, 255})
+            self.assertGreater(len(np.unique(pixels)), 2)
+            QTest.keyClick(window.levels_slider, Qt.Key.Key_Left)
+            self.wait_for_preview(window)
             self.assertEqual(window.levels_label.text(), "2 (Schwarz-Weiß)")
+            window.close()
+
+    def test_grayscale_slider_snaps_user_input_but_keeps_restored_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
+            window.show()
+            slider = window.levels_slider
+            QTest.keyClick(slider, Qt.Key.Key_Right)
+            self.assertEqual(slider.value(), 8)
+            QTest.keyClick(slider, Qt.Key.Key_Right)
+            self.assertEqual(slider.value(), 16)
+            QTest.keyClick(slider, Qt.Key.Key_End)
+            self.assertEqual(slider.value(), 256)
+            QTest.keyClick(slider, Qt.Key.Key_Left)
+            self.assertEqual(slider.value(), 248)
+            slider.setValue(13)
+            self.assertEqual(slider.value(), 13)
+            QTest.keyClick(slider, Qt.Key.Key_Left)
+            self.assertEqual(slider.value(), 8)
+            slider.setValue(13)
+            QTest.keyClick(slider, Qt.Key.Key_Right)
+            self.assertEqual(slider.value(), 16)
+            slider.setValue(13)
+            QTest.keyClick(slider, Qt.Key.Key_PageDown)
+            self.assertEqual(slider.value(), 8)
+
+            option = QStyleOptionSlider()
+            slider.initStyleOption(option)
+            handle = slider.style().subControlRect(
+                QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderHandle, slider
+            ).center()
+            target = QPoint(slider.width() // 2, handle.y())
+            QTest.mousePress(slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, handle)
+            QTest.mouseMove(slider, target, 20)
+            QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, target)
+            self.assertGreater(slider.value(), 16)
+            self.assertEqual(slider.value() % 8, 0)
+            window.close()
+
+    def test_processing_sliders_and_labels_are_aligned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
+            window.show()
+            titles = {
+                label.text(): label for label in window.findChildren(QLabel)
+                if label.text() in ("Helligkeit / S/W-Schwelle:", "Graustufen:")
+            }
+            for width, height in ((620, 560), (930, 760)):
+                window.resize(width, height)
+                self.app.processEvents()
+                for left, right in (
+                    (titles["Helligkeit / S/W-Schwelle:"], titles["Graustufen:"]),
+                    (window.slider, window.levels_slider),
+                    (window.threshold_label, window.levels_label),
+                ):
+                    self.assertEqual((left.x(), left.width()), (right.x(), right.width()))
             window.close()
 
     def test_batch_resume_reuses_only_recorded_successful_output(self):
@@ -574,8 +634,8 @@ class GuiTests(unittest.TestCase):
             window = MainWindow(ProgressStore(database))
             window.source_edit.setText(str(source))
             window.destination_edit.setText(str(target))
-            self.assertEqual(window.levels_slider.value(), 256)
-            window.levels_slider.setValue(8)
+            self.assertEqual(window.levels_slider.value(), 2)
+            window.levels_slider.setValue(13)
             window.deskew_checkbox.setChecked(True)
             self.wait_for_preview(window)
             preview = window.binary_image
@@ -591,8 +651,8 @@ class GuiTests(unittest.TestCase):
             output = np.array(PdfReader(target / "scan.pdf").pages[0].images[0].image.convert("L"))
             np.testing.assert_array_equal(preview_pixels, output)
             self.assertTrue(window.progress_store.get_run("processing", source, target)["state"]["deskew"])
-            self.assertEqual(window.progress_store.get_run("processing", source, target)["state"]["levels"], 8)
-            self.assertLessEqual(len(np.unique(output)), 8)
+            self.assertEqual(window.progress_store.get_run("processing", source, target)["state"]["levels"], 13)
+            self.assertLessEqual(len(np.unique(output)), 13)
             window.close()
 
             resumed = MainWindow(ProgressStore(database))
@@ -617,7 +677,7 @@ class GuiTests(unittest.TestCase):
                     resumed.start_batch()
                     self.wait_for(lambda: started.is_set() and resumed.worker is None)
                     self.assertTrue(resumed.deskew_checkbox.isChecked())
-                    self.assertEqual(resumed.levels_slider.value(), 8)
+                    self.assertEqual(resumed.levels_slider.value(), 13)
                     self.assertFalse(resumed.start_button.isEnabled())
                     release.set()
                     self.wait_for_preview(resumed)

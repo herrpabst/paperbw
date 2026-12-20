@@ -10,9 +10,11 @@ from threading import Event
 from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPalette
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSlider,
     QApplication,
     QCheckBox,
-    QAbstractItemView,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -212,29 +214,29 @@ class MainWindow(QMainWindow):
         content.addWidget(preview_group, 2)
         layout.addLayout(content, 1)
 
-        controls = QHBoxLayout()
-        controls.addWidget(QLabel("Helligkeit / S/W-Schwelle:"))
+        controls = QGridLayout()
+        controls.addWidget(QLabel("Helligkeit / S/W-Schwelle:"), 0, 0)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 255)
         self.slider.setValue(160)
         self.slider.valueChanged.connect(self.threshold_changed)
-        controls.addWidget(self.slider, 1)
+        controls.addWidget(self.slider, 0, 1)
         self.threshold_label = QLabel("160")
-        self.threshold_label.setMinimumWidth(28)
-        controls.addWidget(self.threshold_label)
-        layout.addLayout(controls)
+        controls.addWidget(self.threshold_label, 0, 2)
 
-        levels_controls = QHBoxLayout()
-        levels_controls.addWidget(QLabel("Graustufen:"))
+        controls.addWidget(QLabel("Graustufen:"), 1, 0)
         self.levels_slider = QSlider(Qt.Orientation.Horizontal)
         self.levels_slider.setRange(2, 256)
-        self.levels_slider.setValue(256)
+        self.levels_slider.setSingleStep(8)
+        self.levels_slider.setPageStep(8)
+        self.levels_slider.setValue(2)
+        self.levels_slider.actionTriggered.connect(self.snap_levels)
         self.levels_slider.valueChanged.connect(self.levels_changed)
-        levels_controls.addWidget(self.levels_slider, 1)
-        self.levels_label = QLabel("256")
-        self.levels_label.setMinimumWidth(100)
-        levels_controls.addWidget(self.levels_label)
-        layout.addLayout(levels_controls)
+        controls.addWidget(self.levels_slider, 1, 1)
+        self.levels_label = QLabel("2 (Schwarz-Weiß)")
+        controls.addWidget(self.levels_label, 1, 2)
+        controls.setColumnStretch(1, 1)
+        layout.addLayout(controls)
         self.destination_edit = self.add_folder_row(
             layout, "Zielordner (Hier werden die fertigen Bilder gespeichert)", "processing.destination"
         )
@@ -366,6 +368,26 @@ class MainWindow(QMainWindow):
         self.threshold_label.setText(str(value))
         if self.preview_path:
             self.request_preview()
+
+    def snap_levels(self, action: int) -> None:
+        # Snap user interaction without changing exact values restored from older runs.
+        position = self.levels_slider.sliderPosition()
+        levels = (2, *range(8, 257, 8))
+        if action in (
+            QAbstractSlider.SliderAction.SliderSingleStepAdd.value,
+            QAbstractSlider.SliderAction.SliderPageStepAdd.value,
+        ):
+            current = self.levels_slider.value()
+            snapped = next((value for value in levels if value > current), levels[-1])
+        elif action in (
+            QAbstractSlider.SliderAction.SliderSingleStepSub.value,
+            QAbstractSlider.SliderAction.SliderPageStepSub.value,
+        ):
+            current = self.levels_slider.value()
+            snapped = next((value for value in reversed(levels) if value < current), levels[0])
+        else:
+            snapped = min(levels, key=lambda value: abs(value - position))
+        self.levels_slider.setSliderPosition(snapped)
 
     def levels_changed(self, value: int) -> None:
         self.levels_label.setText("2 (Schwarz-Weiß)" if value == 2 else str(value))
