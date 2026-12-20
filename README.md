@@ -15,6 +15,10 @@ Die Anwendung enthält zwei Tabs:
 3. **VERARBEITUNG STARTEN** drücken. Mit **Abbrechen** wird nach dem aktuellen
    Verarbeitungsschritt gestoppt; fertige PDFs bleiben erhalten.
 
+Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
+Ordnerdialog gewählte Ort wird für spätere Ordnerauswahlen gemerkt, auch nach
+einem Neustart.
+
 ### Dateien umbenennen
 
 1. Zuerst im Tab **Bildverarbeitung** die Bilder in Kontrast-PDFs umwandeln.

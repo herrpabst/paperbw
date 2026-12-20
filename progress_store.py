@@ -134,6 +134,20 @@ class ProgressStore:
     def _key(path: Path | str) -> str:
         return os.path.normcase(os.path.abspath(os.fspath(path)))
 
+    def get_last_folder(self) -> str:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='last_folder'"
+            ).fetchone()
+            return row["value"] if row is not None else ""
+
+    def set_last_folder(self, folder: str) -> None:
+        with self._connection() as connection, connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('last_folder', ?)",
+                (folder,),
+            )
+
     def get_run(self, kind: str, source: Path, destination: Path) -> dict | None:
         source_key = self._key(source)
         destination_key = self._key(destination)

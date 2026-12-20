@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
+from folder_selector import FolderSelector
 from image_processing import load_image, to_black_and_white
 from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
@@ -212,16 +213,11 @@ class MainWindow(QMainWindow):
         self.binary_image = QImage()
 
     def add_folder_row(self, layout: QVBoxLayout, title: str) -> QLineEdit:
-        layout.addWidget(QLabel(title))
-        row = QHBoxLayout()
-        edit = QLineEdit()
-        row.addWidget(edit, 1)
-        browse = QPushButton("Durchsuchen...")
-        browse.clicked.connect(lambda: self.select_folder(edit))
-        self.folder_buttons.append(browse)
-        row.addWidget(browse)
-        layout.addLayout(row)
-        return edit
+        selector = FolderSelector(title, self.progress_store, parent=self)
+        selector.folder_selected.connect(selector.path_edit.setText)
+        self.folder_buttons.append(selector.browse_button)
+        layout.addWidget(selector)
+        return selector.path_edit
 
     @staticmethod
     def make_preview_label() -> QLabel:
@@ -231,11 +227,6 @@ class MainWindow(QMainWindow):
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         label.setStyleSheet("background: white; border: 1px solid #808080;")
         return label
-
-    def select_folder(self, edit: QLineEdit) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Ordner auswählen", edit.text())
-        if folder:
-            edit.setText(folder)
 
     def select_preview(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

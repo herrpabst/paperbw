@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -33,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from batch import is_valid_pdf
 from document_group import GroupCancelled, build_document
+from folder_selector import FolderSelector
 from progress_store import ProgressStore
 from resume_dialog import choose_existing_run
 
@@ -323,14 +323,12 @@ class RenameTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
 
-        folder_row = QHBoxLayout()
-        self.select_folder_button = QPushButton("Quellordner auswählen")
-        self.select_folder_button.clicked.connect(self.select_folder)
-        folder_row.addWidget(self.select_folder_button)
-        self.folder_label = QLabel("Kein Quellordner ausgewählt.")
-        self.folder_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        folder_row.addWidget(self.folder_label, 1)
-        layout.addLayout(folder_row)
+        self.folder_selector = FolderSelector("Quellordner", self.store, read_only=True)
+        self.folder_selector.folder_selected.connect(
+            lambda folder: self.start_with_folder(Path(folder))
+        )
+        self.select_folder_button = self.folder_selector.browse_button
+        layout.addWidget(self.folder_selector)
 
         preview_group = QGroupBox("Dateivorschau")
         preview_layout = QVBoxLayout(preview_group)
@@ -524,11 +522,6 @@ class RenameTab(QWidget):
             return
         self.undo_last_rename()
 
-    def select_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Quellordner auswählen")
-        if folder:
-            self.start_with_folder(Path(folder))
-
     def start_with_folder(self, folder: Path, action: str | None = None) -> None:
         try:
             paths = list_supported_files(folder)
@@ -706,7 +699,7 @@ class RenameTab(QWidget):
         self.total_count = len(inventory)
         self.current_index = self.total_count - len(self.pending_files)
         self.run_active = True
-        self.folder_label.setText(str(folder))
+        self.folder_selector.path_edit.setText(str(folder))
         self.progress.setRange(0, max(1, self.total_count))
         self.progress.setValue(self.total_count - len(self.pending_files))
         self.select_folder_button.setEnabled(False)

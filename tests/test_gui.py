@@ -28,6 +28,76 @@ class GuiTests(unittest.TestCase):
             time.sleep(0.01)
         self.app.processEvents()
 
+    def test_folder_selectors_share_last_location_and_allow_copying(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            Image.new("RGB", (40, 60), "white").save(target / "scan.png")
+            database = root / "progress.sqlite3"
+            window = MainWindow(ProgressStore(database))
+
+            with patch("folder_selector.QFileDialog.getExistingDirectory", return_value=str(source)):
+                window.folder_buttons[0].click()
+            self.assertEqual(window.source_edit.text(), str(source))
+            with patch(
+                "folder_selector.QFileDialog.getExistingDirectory", return_value=str(target)
+            ) as dialog:
+                window.folder_buttons[1].click()
+                self.assertEqual(dialog.call_args.args[2], str(source))
+
+            rename = window.rename_tab
+            with patch(
+                "folder_selector.QFileDialog.getExistingDirectory", return_value=str(target)
+            ) as dialog:
+                rename.select_folder_button.click()
+                self.assertEqual(dialog.call_args.args[2], str(target))
+            self.wait_for(lambda: not rename.preview_busy)
+            self.assertTrue(rename.folder_selector.path_edit.isReadOnly())
+            rename.folder_selector.path_edit.selectAll()
+            rename.folder_selector.path_edit.copy()
+            self.assertEqual(self.app.clipboard().text(), str(target))
+            rename.preview_pool.waitForDone()
+            window.close()
+
+            reopened = MainWindow(ProgressStore(database))
+            with patch(
+                "folder_selector.QFileDialog.getExistingDirectory", return_value=""
+            ) as dialog:
+                reopened.folder_buttons[0].click()
+                self.assertEqual(dialog.call_args.args[2], str(target))
+            self.assertEqual(reopened.source_edit.text(), "")
+            self.assertEqual(reopened.progress_store.get_last_folder(), str(target))
+            reopened.close()
+
+    def test_folder_dialog_prefers_current_path_and_rejects_empty_rename_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = root / "current"
+            last = root / "last"
+            current.mkdir()
+            last.mkdir()
+            window = MainWindow(ProgressStore(root / "progress.sqlite3"))
+            window.progress_store.set_last_folder(str(last))
+            window.source_edit.setText(str(current))
+            with patch(
+                "folder_selector.QFileDialog.getExistingDirectory", return_value=""
+            ) as dialog:
+                window.folder_buttons[0].click()
+                self.assertEqual(dialog.call_args.args[2], str(current))
+            self.assertEqual(window.progress_store.get_last_folder(), str(last))
+
+            with (
+                patch("folder_selector.QFileDialog.getExistingDirectory", return_value=str(current)),
+                patch("rename_tab.QMessageBox.information") as info,
+            ):
+                window.rename_tab.select_folder_button.click()
+            info.assert_called_once()
+            self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), "")
+            window.close()
+
     def test_preview_and_batch_complete_without_blocking_gui(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
