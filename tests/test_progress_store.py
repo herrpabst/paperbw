@@ -6,6 +6,32 @@ from progress_store import ProgressStore
 
 
 class ProgressStoreTests(unittest.TestCase):
+    def test_completing_legacy_group_rolls_back_if_an_item_changed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ProgressStore(root / "state.sqlite3")
+            store.ensure_run("rename", root, root)
+            members = []
+            for name in ("a.png", "b.png"):
+                member = {
+                    "source_name": name, "current_name": name,
+                    "file_size": 10, "modified_ns": 20,
+                }
+                members.append(member)
+                store.put_item("rename", root, root, name, name, 10, 20, "group_pending")
+            pending = {"name": "Alt", "members": members}
+            store.save_state("rename", root, root, {"pending_group": pending})
+            store.put_item("rename", root, root, "b.png", "b.png", 11, 20, "group_pending")
+            output = root / "output.pdf"
+            output.write_bytes(b"pdf")
+
+            with self.assertRaises(ValueError):
+                store.complete_legacy_group(root, pending, {"a.png", "b.png"}, output)
+
+            run = store.get_run("rename", root, root)
+            self.assertEqual(run["items"]["a.png"]["status"], "group_pending")
+            self.assertEqual(run["state"]["pending_group"], pending)
+
     def test_run_items_and_state_survive_reopening_database(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "state.sqlite3"

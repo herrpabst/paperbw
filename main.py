@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
 from folder_selector import FolderSelector
 from image_processing import load_image, to_black_and_white
+from merge_tab import MergeTab
 from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
 from resume_dialog import choose_existing_run
@@ -150,6 +151,14 @@ class MainWindow(QMainWindow):
         tabs.addTab(processing_tab, "Bildverarbeitung")
         self.rename_tab = RenameTab(store=self.progress_store)
         tabs.addTab(self.rename_tab, "Dateien umbenennen")
+        self.merge_tab = MergeTab(store=self.progress_store)
+        tabs.addTab(self.merge_tab, "Dateien zusammenfassen")
+        self.rename_tab.template_controls.templates_changed.connect(
+            self.merge_tab.template_controls.refresh
+        )
+        self.merge_tab.template_controls.templates_changed.connect(
+            self.rename_tab.template_controls.refresh
+        )
         layout = QVBoxLayout(processing_tab)
         layout.setSpacing(8)
 
@@ -466,21 +475,21 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Erfolg", "SUCCESS – Verarbeitung erfolgreich abgeschlossen!\n\n" + details)
 
     def closeEvent(self, event) -> None:
-        if self.worker is not None and self.worker.isRunning():
-            self.rename_tab.prepare_to_close()
+        merge_worker = self.merge_tab.worker
+        if (
+            (self.worker is not None and self.worker.isRunning())
+            or (merge_worker is not None and merge_worker.isRunning())
+        ):
+            if not self.closing and merge_worker is not None and merge_worker.isRunning():
+                merge_worker.finished.connect(self.close)
             self.closing = True
             self.cancel_batch()
-            event.ignore()
-            return
-        document_worker = self.rename_tab.document_worker
-        if document_worker is not None and document_worker.isRunning():
-            self.rename_tab.prepare_to_close()
-            self.rename_tab.close_after_document = True
-            document_worker.cancelled.set()
-            document_worker.finished.connect(self.close)
+            if merge_worker is not None:
+                merge_worker.cancelled.set()
             event.ignore()
             return
         self.rename_tab.prepare_to_close()
+        self.merge_tab.prepare_to_close()
         self.preview_timer.stop()
         self.preview_pool.waitForDone()
         event.accept()

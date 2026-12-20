@@ -5,7 +5,7 @@ schwarz-weiße PDFs für Paperless-ngx um.
 
 ## Bedienung
 
-Die Anwendung enthält zwei Tabs:
+Die Anwendung enthält drei Tabs:
 
 ### Bildverarbeitung
 
@@ -30,16 +30,30 @@ einem Neustart.
    drücken. Die ursprüngliche Erweiterung bleibt erhalten.
 3. **Überspringen** lässt eine Datei unverändert; **Abbrechen** beendet den
    Durchlauf. Bereits umbenannte Dateien behalten ihren neuen Namen.
-4. Für ein mehrseitiges Dokument **Zum Dokument hinzufügen** wählen und die
-   gewünschten Seiten sammeln. **Seite entfernen** korrigiert die Auswahl;
-   **Dokument abschließen** erstellt daraus eine PDF-Datei. Eingabe-PDFs werden
-   seitenweise übernommen, Bilder werden als PDF-Seiten ergänzt. Quelldateien
-   bleiben unverändert und vorhandene Ausgaben werden nicht überschrieben.
-5. Schnellvorlagen setzen ihren Präfix vor den Namen. Unter **Vorlagen
+4. Schnellvorlagen setzen ihren Präfix vor den Namen. Unter **Vorlagen
    verwalten...** lassen sich Vorlagen hinzufügen, umbenennen, löschen und
    sortieren. **F1–F8** wählen die ersten acht Vorlagen; **Enter** speichert
    die aktuelle Datei, **Pfeil rechts** überspringt sie und **Strg+Z** macht
    die letzte Umbenennung rückgängig.
+
+### Dateien zusammenfassen
+
+1. Einen Quellordner auswählen. Unterstützte PDF- und Bilddateien werden
+   alphabetisch aufgelistet; die gerade angeklickte Datei erscheint in der
+   Vorschau. Bei PDFs wird die erste Seite angezeigt.
+2. Die gewünschten Dateien mit Strg oder Umschalt mehrfach auswählen. Sie
+   werden in der Reihenfolge der Liste zusammengefügt. Eingabe-PDFs werden
+   seitenweise übernommen, Bilder als PDF-Seiten ergänzt.
+3. Einen neuen Namen ohne Erweiterung eingeben und **Speichern** wählen. Die
+   gemeinsamen Schnellvorlagen und **F1–F8** stehen auch hier zur Verfügung.
+   Die neue PDF wird im Quellordner erstellt und die Dateiliste neu geladen.
+   Vorhandene Dateien werden nicht überschrieben.
+4. Optional **Ursprüngliche Dateien löschen** auswählen. Erst nach erfolgreicher
+   PDF-Erstellung werden unveränderte Quelldateien gelöscht; nicht gelöschte
+   Dateien werden gemeldet. Das Löschen ist nicht rückgängig zu machen.
+
+Früher begonnene Dokumentengruppen werden beim Öffnen ihres Ordners im neuen
+Reiter zur Fortsetzung angeboten.
 
 Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim Programmstart
 sind Ordner, Dateinamen und Vorschauen zunächst leer. Beim erneuten Öffnen
@@ -47,9 +61,7 @@ eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
 zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als
 erledigt gewertet, wenn der Erfolg gespeichert ist und die PDF-Ausgabe noch
-den gespeicherten Dateidaten entspricht. Ein abgebrochener Dokumentaufbau
-bleibt als Gruppe gespeichert und kann nach Möglichkeit wiederhergestellt
-werden. **Strg+Z** stellt eine Datei nur wieder her, wenn sie seit der
+den gespeicherten Dateidaten entspricht. **Strg+Z** stellt eine Datei nur wieder her, wenn sie seit der
 Umbenennung nicht verändert wurde und der ursprüngliche Name frei ist.
 
 Fortschritt und Schnellvorlagen werden in `progress.sqlite3` im lokalen

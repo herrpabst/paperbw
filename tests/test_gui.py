@@ -55,7 +55,7 @@ class GuiTests(unittest.TestCase):
             ) as dialog:
                 rename.select_folder_button.click()
                 self.assertEqual(dialog.call_args.args[2], str(target))
-            self.wait_for(lambda: not rename.preview_busy)
+            self.wait_for(lambda: not rename.preview_label.busy)
             self.assertTrue(rename.folder_selector.path_edit.isReadOnly())
             rename.folder_selector.path_edit.selectAll()
             rename.folder_selector.path_edit.copy()
@@ -194,8 +194,10 @@ class GuiTests(unittest.TestCase):
                         self.assertTrue(window.binary_image.isNull())
                         self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), "")
                         self.assertEqual(window.rename_tab.new_name_edit.text(), "")
-                        self.assertEqual(window.rename_tab.document_name_edit.text(), "")
-                        self.assertTrue(window.rename_tab.current_preview.isNull())
+                        self.assertTrue(window.rename_tab.preview_label.image.isNull())
+                        self.assertEqual(window.merge_tab.name_edit.text(), "")
+                        self.assertEqual(window.merge_tab.folder_selector.path_edit.text(), "")
+                        self.assertTrue(window.merge_tab.preview.image.isNull())
                         self.assertIsNotNone(store.get_run(kind, source, destination))
                         return 0
 

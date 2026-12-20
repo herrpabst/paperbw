@@ -252,6 +252,60 @@ class ProgressStore:
                 ),
             )
 
+    def complete_legacy_group(
+        self, folder: Path, pending_group: dict, selected_names: set[str], output: Path
+    ) -> None:
+        key = self._key(folder)
+        output_stat = output.stat()
+        with self._connection() as connection, connection:
+            row = connection.execute(
+                "SELECT state_json FROM runs WHERE kind='rename' AND source_dir=? AND destination_dir=?",
+                (key, key),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Der gespeicherte Dokumentvorgang ist nicht mehr vorhanden.")
+            state = json.loads(row["state_json"])
+            if state.get("pending_group") != pending_group:
+                raise ValueError("Die gespeicherte Dokumentengruppe wurde zwischenzeitlich geändert.")
+            grouped = []
+            for member in pending_group["members"]:
+                selected = member["current_name"].casefold() in selected_names
+                result = connection.execute(
+                    """
+                    UPDATE items SET status=?, output_name=?, output_size=?,
+                        output_modified_ns=?, updated_at=?
+                    WHERE kind='rename' AND source_dir=? AND destination_dir=? AND source_name=?
+                        AND current_name=? AND file_size=? AND modified_ns=?
+                        AND status IN ('group_pending', 'grouped')
+                    """,
+                    (
+                        "grouped" if selected else "pending",
+                        output.name if selected else "",
+                        output_stat.st_size if selected else None,
+                        output_stat.st_mtime_ns if selected else None,
+                        timestamp(), key, key, member["source_name"], member["current_name"],
+                        member["file_size"], member["modified_ns"],
+                    ),
+                )
+                if result.rowcount != 1:
+                    raise ValueError(
+                        f"Der gespeicherte Eintrag für „{member['current_name']}“ wurde verändert."
+                    )
+                if selected:
+                    grouped.append(member["source_name"])
+            if grouped:
+                state.setdefault("completed_groups", []).append({
+                    "output_name": output.name,
+                    "output_size": output_stat.st_size,
+                    "output_modified_ns": output_stat.st_mtime_ns,
+                    "members": grouped,
+                })
+            state.pop("pending_group", None)
+            connection.execute(
+                "UPDATE runs SET state_json=?, updated_at=? WHERE kind='rename' AND source_dir=? AND destination_dir=?",
+                (json.dumps(state, ensure_ascii=False), timestamp(), key, key),
+            )
+
     def put_item(
         self,
         kind: str,

@@ -121,7 +121,7 @@ class RenameTabTests(unittest.TestCase):
             with patch("rename_tab.QMessageBox.information"):
                 tab.start_with_folder(root)
                 self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
-                self.assertFalse(tab.current_preview.isNull())
+                self.assertFalse(tab.preview_label.image.isNull())
                 tab.new_name_edit.setText("renamed-scan")
                 tab.save_and_continue()
 
@@ -186,8 +186,6 @@ class RenameTabTests(unittest.TestCase):
             tab.show()
             self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
             tab.new_name_edit.setText("Stadtwerke_2025-03")
-            tab.set_active_name_field(tab.new_name_edit)
-
             tab.apply_template(0)
             self.assertEqual(tab.new_name_edit.text(), "Rechnung_Stadtwerke_2025-03")
             tab.apply_template(1)
@@ -217,95 +215,6 @@ class RenameTabTests(unittest.TestCase):
             self.assertEqual(tab.current_index, index)
             tab.preview_pool.waitForDone()
             tab.close()
-
-    def test_document_group_merge_and_group_resume(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            first = root / "a.png"
-            second = root / "b.png"
-            first_bytes = self.make_image(first, "red")
-            second_bytes = self.make_image(second, "blue")
-            database = root / "progress.sqlite3"
-            tab = RenameTab(store=ProgressStore(database))
-            tab.start_with_folder(root, action="new")
-            self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
-            tab.add_current_to_document()
-            self.assertEqual(tab.document_pages.count(), 1)
-            self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
-            tab.add_current_to_document()
-            self.assertEqual(tab.document_pages.count(), 2)
-
-            with patch("rename_tab.QMessageBox.information"):
-                tab.document_name_edit.setText("Rechnung_Stadtwerke")
-                tab.finish_document()
-                self.wait_for(lambda: tab.document_worker is None)
-
-            output = root / "Rechnung_Stadtwerke.pdf"
-            self.assertEqual(len(PdfReader(output).pages), 2)
-            self.assertEqual(first.read_bytes(), first_bytes)
-            self.assertEqual(second.read_bytes(), second_bytes)
-            self.assertEqual(tab.completed_groups[0]["output_name"], output.name)
-            tab.preview_pool.waitForDone()
-            tab.close()
-
-    def test_incomplete_group_is_restored_and_can_remove_a_page(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.make_image(root / "a.png", "red")
-            self.make_image(root / "b.png", "blue")
-            database = root / "progress.sqlite3"
-            first_tab = RenameTab(store=ProgressStore(database))
-            first_tab.start_with_folder(root, action="new")
-            self.wait_for(
-                lambda: first_tab.preview_label.text() != "Vorschau wird geladen..."
-            )
-            first_tab.add_current_to_document()
-            first_tab.document_name_edit.setText("Grouped")
-            with patch("rename_tab.QMessageBox.information"):
-                first_tab.cancel_run()
-            first_tab.preview_pool.waitForDone()
-            first_tab.close()
-
-            restored = RenameTab(store=ProgressStore(database))
-            restored.start_with_folder(root, action="resume")
-            self.assertEqual(restored.document_pages.count(), 1)
-            self.assertEqual(restored.document_name_edit.text(), "Grouped")
-            restored.document_pages.setCurrentRow(0)
-            restored.remove_document_page()
-            self.assertEqual(restored.document_pages.count(), 0)
-            self.assertEqual(restored.pending_files[0]["path"].name, "a.png")
-            restored.preview_pool.waitForDone()
-            restored.close()
-
-    def test_completed_group_with_missing_output_is_queued_again(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.make_image(root / "a.png", "red")
-            self.make_image(root / "b.png", "blue")
-            database = root / "progress.sqlite3"
-            tab = RenameTab(store=ProgressStore(database))
-            tab.start_with_folder(root, action="new")
-            self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
-            tab.add_current_to_document()
-            self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
-            tab.add_current_to_document()
-            with patch("rename_tab.QMessageBox.information"):
-                tab.document_name_edit.setText("Combined")
-                tab.finish_document()
-                self.wait_for(lambda: tab.document_worker is None)
-            (root / "Combined.pdf").unlink()
-            tab.preview_pool.waitForDone()
-            tab.close()
-
-            restored = RenameTab(store=ProgressStore(database))
-            restored.start_with_folder(root, action="resume")
-
-            self.assertEqual(
-                [item["path"].name for item in restored.pending_files],
-                ["a.png", "b.png"],
-            )
-            restored.preview_pool.waitForDone()
-            restored.close()
 
     def test_completed_group_is_recovered_after_state_commit_interruption(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -361,7 +270,6 @@ class RenameTabTests(unittest.TestCase):
                 tab.start_with_folder(root, action="resume")
 
             self.assertEqual(tab.pending_files, [])
-            self.assertEqual(tab.document_members, [])
             self.assertEqual(tab.completed_groups[0]["output_name"], output.name)
             self.assertTrue(output.is_file())
             tab.preview_pool.waitForDone()
