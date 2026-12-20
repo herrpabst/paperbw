@@ -1,13 +1,14 @@
 """PaperB&W's single-window desktop interface."""
 
 import logging
+import math
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -20,7 +21,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
     QSlider,
     QStyleFactory,
     QTabWidget,
@@ -32,6 +32,7 @@ from batch import BatchResult, describe_error, is_valid_pdf, process_batch, vali
 from folder_selector import FolderSelector
 from image_processing import load_image, to_black_and_white
 from merge_tab import MergeTab
+from preview_canvas import PreviewCanvas
 from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
 from resume_dialog import choose_existing_run
@@ -51,9 +52,14 @@ def preview_image(array) -> QImage:
         image = QImage(array.data, width, height, array.strides[0], QImage.Format.Format_Grayscale8)
     else:
         image = QImage(array.data, width, height, array.strides[0], QImage.Format.Format_RGB888)
-    return image.scaled(
-        750, 500, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-    ).copy()
+    scale = min(1.0, math.sqrt(16_000_000 / (width * height)))
+    if scale < 1:
+        return image.scaled(
+            max(1, int(width * scale)), max(1, int(height * scale)),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    return image.copy()
 
 
 class PreviewTask(QRunnable):
@@ -229,12 +235,9 @@ class MainWindow(QMainWindow):
         return selector.path_edit
 
     @staticmethod
-    def make_preview_label() -> QLabel:
-        label = QLabel("Keine Vorschau")
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    def make_preview_label() -> PreviewCanvas:
+        label = PreviewCanvas()
         label.setMinimumSize(200, 160)
-        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        label.setStyleSheet("background: white; border: 1px solid #808080;")
         return label
 
     def select_preview(self) -> None:
@@ -245,6 +248,11 @@ class MainWindow(QMainWindow):
             "Bilder (*.jpg *.jpeg *.png *.bmp *.tif *.tiff);;Alle Dateien (*)",
         )
         if path:
+            if self.preview_path != Path(path):
+                self.original_label.clear_image("Vorschau wird berechnet...")
+                self.binary_label.clear_image("Vorschau wird berechnet...")
+                self.original_image = QImage()
+                self.binary_image = QImage()
             self.preview_path = Path(path)
             self.request_preview()
 
@@ -278,36 +286,19 @@ class MainWindow(QMainWindow):
             if error:
                 self.original_image = QImage()
                 self.binary_image = QImage()
-                self.original_label.setText("Keine Vorschau")
-                self.binary_label.setText("Keine Vorschau")
+                self.original_label.clear_image("Keine Vorschau")
+                self.binary_label.clear_image("Keine Vorschau")
                 self.preview_status.setText(f"Vorschau fehlgeschlagen: {error}")
             else:
                 self.original_image = original
                 self.binary_image = binary
-                self.update_previews()
+                self.original_label.set_image(original, reset_view=False)
+                self.binary_label.set_image(binary, reset_view=False)
                 self.preview_status.setText("Vorschau bereit.")
         if self.preview_dirty:
             self.preview_timer.start()
         elif self.worker is None:
             self.start_button.setEnabled(True)
-
-    def update_previews(self) -> None:
-        for label, image in (
-            (self.original_label, self.original_image),
-            (self.binary_label, self.binary_image),
-        ):
-            if not image.isNull():
-                pixmap = QPixmap.fromImage(image).scaled(
-                    label.contentsRect().size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                label.setPixmap(pixmap)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if hasattr(self, "original_image"):
-            self.update_previews()
 
     def start_batch(self) -> None:
         source_text = self.source_edit.text().strip()

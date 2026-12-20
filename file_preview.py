@@ -1,12 +1,14 @@
 """Reusable asynchronous preview for images and the first page of PDFs."""
 
 import logging
+import math
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, Qt, Signal
-from PySide6.QtGui import QImage, QImageReader, QPixmap
-from PySide6.QtWidgets import QLabel, QSizePolicy
+from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QImage, QImageReader
+
+from preview_canvas import PreviewCanvas
 
 
 logger = logging.getLogger(__name__)
@@ -76,67 +78,86 @@ class PreviewTask(QRunnable):
         self.signals.finished.emit(self.generation, image, error)
 
 
-class FilePreview(QLabel):
+class FilePreview(PreviewCanvas):
     def __init__(self, parent=None):
         super().__init__("Bitte eine Datei auswählen.", parent)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(320, 260)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.setStyleSheet("background: white; border: 1px solid #808080;")
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
-        self.image = QImage()
         self.generation = 0
         self.busy = False
-        self.pending: tuple[Path, int] | None = None
+        self.pending: tuple[Path, int, QSize] | None = None
         self.task: PreviewTask | None = None
+        self.path: Path | None = None
+        self.requested_size = QSize()
+        self.resolution_timer = QTimer(self)
+        self.resolution_timer.setSingleShot(True)
+        self.resolution_timer.setInterval(150)
+        self.resolution_timer.timeout.connect(self._request_resolution)
+        self.view_changed.connect(self._schedule_resolution)
 
     def clear_preview(self, message: str) -> None:
         self.generation += 1
         self.pending = None
-        self.image = QImage()
-        self.setPixmap(QPixmap())
-        self.setText(message)
+        self.path = None
+        self.requested_size = QSize()
+        self.resolution_timer.stop()
+        self.clear_image(message)
 
     def show_file(self, path: Path) -> None:
         self.clear_preview("Vorschau wird geladen...")
-        request = (path, self.generation)
+        self.path = path
+        self._queue_request(QSize(1000, 650))
+
+    def _queue_request(self, size: QSize) -> None:
+        if self.path is None:
+            return
+        self.generation += 1
+        self.requested_size = size
+        request = (self.path, self.generation, size)
         if self.busy:
             self.pending = request
         else:
             self._start(*request)
 
-    def _start(self, path: Path, generation: int) -> None:
+    def _start(self, path: Path, generation: int, size: QSize) -> None:
         self.busy = True
-        self.task = PreviewTask(path, generation, QSize(1000, 650))
+        self.task = PreviewTask(path, generation, size)
         self.task.signals.finished.connect(self._finished)
         self.pool.start(self.task)
+
+    def _schedule_resolution(self) -> None:
+        if self.path is not None and not self.image.isNull():
+            self.resolution_timer.start()
+
+    def _request_resolution(self) -> None:
+        if self.path is None or self.image.isNull():
+            return
+        factor = self.zoom * self.devicePixelRatioF()
+        width = max(1000, math.ceil(self.contentsRect().width() * factor))
+        height = max(650, math.ceil(self.contentsRect().height() * factor))
+        scale = min(1.0, math.sqrt(16_000_000 / (width * height)))
+        size = QSize(max(1, int(width * scale)), max(1, int(height * scale)))
+        if (
+            size.width() <= self.requested_size.width()
+            and size.height() <= self.requested_size.height()
+        ):
+            return
+        self._queue_request(size)
 
     def _finished(self, generation: int, image: QImage, error: str) -> None:
         self.busy = False
         self.task = None
         if generation == self.generation:
-            self.image = image
             if image.isNull():
-                self.setText(f"Vorschau nicht verfügbar: {error}")
+                self.clear_image(f"Vorschau nicht verfügbar: {error}")
             else:
-                self.setText("")
-                self._update_pixmap()
+                self.set_image(image, reset_view=False)
+                self._schedule_resolution()
         if self.pending is not None:
             request = self.pending
             self.pending = None
             self._start(*request)
-
-    def _update_pixmap(self) -> None:
-        if not self.image.isNull():
-            self.setPixmap(QPixmap.fromImage(self.image).scaled(
-                self.contentsRect().size(), Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._update_pixmap()
 
     def shutdown(self) -> None:
         self.clear_preview("Keine Vorschau")

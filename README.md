@@ -19,6 +19,11 @@ Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
 Ordnerdialog gewählte Ort wird für spätere Ordnerauswahlen gemerkt, auch nach
 einem Neustart.
 
+In allen Vorschauen vergrößert oder verkleinert das Mausrad die Ansicht.
+Mit gedrücktem Mausrad lässt sich ein vergrößerter Ausschnitt verschieben.
+Für die Vorschau werden Bilder und PDF-Seiten bei Bedarf höher aufgelöst
+geladen; große Vorschauen sind auf etwa 16 Megapixel begrenzt.
+
 ### Dateien umbenennen
 
 1. Zuerst im Tab **Bildverarbeitung** die Bilder in Kontrast-PDFs umwandeln.
