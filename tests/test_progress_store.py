@@ -1,11 +1,36 @@
 import tempfile
 import unittest
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from progress_store import ProgressStore
 
 
 class ProgressStoreTests(unittest.TestCase):
+    def test_existing_undo_history_is_migrated_without_losing_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "old.sqlite3"
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute(
+                    """CREATE TABLE undo_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, source_dir TEXT NOT NULL,
+                        old_name TEXT NOT NULL, new_name TEXT NOT NULL,
+                        file_size INTEGER NOT NULL, modified_ns INTEGER NOT NULL,
+                        undone INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+                    )"""
+                )
+                connection.execute(
+                    """INSERT INTO undo_history
+                       (source_dir, old_name, new_name, file_size, modified_ns, created_at)
+                       VALUES (?, 'old.pdf', 'new.pdf', 123, 456, 'earlier')""",
+                    (ProgressStore._key(root),),
+                )
+            entry = ProgressStore(database).last_undo(root)
+            self.assertEqual((entry["old_name"], entry["new_name"]), ("old.pdf", "new.pdf"))
+            self.assertIsNone(entry["original_new_name"])
+
     def test_completing_legacy_group_rolls_back_if_an_item_changed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

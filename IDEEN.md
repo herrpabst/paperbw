@@ -7,7 +7,7 @@ Paperless-ngx bleibt zunächst das Archiv und übernimmt OCR und Volltextsuche.
 ## Aktuelle Aufgaben
 
 - [x] Einstellbare Graustufen und bisherigen Schwarz-Weiß-Modus anbieten.
-- [ ] Verarbeitete Originalfotos im Zielordner sichern und beim Umbenennen
+- [x] Verarbeitete Originalfotos im Zielordner kopieren und beim Umbenennen
   der zugehörigen PDFs mit umbenennen.
 - [ ] Die Oberfläche behutsam um passende Windows-98-Retro-Icons ergänzen.
 - [ ] Den zuletzt verwendeten Ordner für jeden Auswahlzweck getrennt merken.

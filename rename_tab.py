@@ -2,6 +2,7 @@
 
 import os
 import logging
+import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -22,6 +23,7 @@ from batch import is_valid_pdf
 from file_helpers import SelectAllLineEdit, list_supported_files, validate_new_name
 from file_preview import FilePreview
 from folder_selector import FolderSelector
+from original_files import ORIGINALS_FOLDER, find_original, rename_with_original
 from progress_store import ProgressStore
 from resume_dialog import choose_existing_run
 from template_controls import TemplateControls
@@ -385,8 +387,18 @@ class RenameTab(QWidget):
         else:
             try:
                 stat = current.stat()
-                current.rename(destination)
-            except OSError as error:
+                original = find_original(current)
+                target_original = find_original(destination)
+                if target_original is not None and target_original != original:
+                    raise FileExistsError(
+                        f"Zum neuen Namen existiert bereits das Originalbild „{target_original.name}“."
+                    )
+                original_stat = original.stat() if original is not None else None
+                original_destination = (
+                    original.with_name(new_name + original.suffix) if original is not None else None
+                )
+                rename_with_original(current, destination, original, original_destination)
+            except (OSError, ValueError) as error:
                 logger.exception("Could not rename %s to %s", current, destination)
                 QMessageBox.warning(
                     self,
@@ -394,14 +406,26 @@ class RenameTab(QWidget):
                     f"„{current.name}“ konnte nicht umbenannt werden:\n{error}",
                 )
                 return
-            self._save_item_status(item, "renamed", destination, stat=stat)
-            self.store.add_undo(
-                self.run_source,
-                current.name,
-                destination.name,
-                stat.st_size,
-                stat.st_mtime_ns,
-            )
+            try:
+                self._save_item_status(item, "renamed", destination, stat=stat)
+                self.store.add_undo(
+                    self.run_source,
+                    current.name,
+                    destination.name,
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                    original.name if original is not None else None,
+                    original_destination.name if original_destination is not None else None,
+                    original_stat.st_size if original_stat is not None else None,
+                    original_stat.st_mtime_ns if original_stat is not None else None,
+                )
+            except sqlite3.Error as error:
+                logger.exception("Could not save rename progress for %s", destination)
+                QMessageBox.warning(
+                    self, "Fortschritt konnte nicht gespeichert werden",
+                    f"Die Dateien wurden umbenannt, aber der Fortschritt oder das "
+                    f"Rückgängigmachen konnte nicht gespeichert werden:\n{error}",
+                )
             self.renamed_count += 1
         self.advance()
 
@@ -486,8 +510,24 @@ class RenameTab(QWidget):
                 or stat.st_mtime_ns != entry["modified_ns"]
             ):
                 raise OSError("Die Datei wurde seit der Umbenennung verändert.")
-            renamed.rename(original)
-        except OSError as error:
+            original_image = None
+            restored_image = None
+            target_original = find_original(original)
+            if entry["original_new_name"] is not None:
+                original_image = self.run_source / ORIGINALS_FOLDER / entry["original_new_name"]
+                restored_image = self.run_source / ORIGINALS_FOLDER / entry["original_old_name"]
+                image_stat = original_image.stat()
+                if (
+                    image_stat.st_size != entry["original_size"]
+                    or image_stat.st_mtime_ns != entry["original_modified_ns"]
+                ):
+                    raise OSError("Das Originalbild wurde seit der Umbenennung verändert.")
+            if target_original is not None and target_original != original_image:
+                raise FileExistsError(
+                    f"Zum ursprünglichen Namen existiert bereits „{target_original.name}“."
+                )
+            rename_with_original(renamed, original, original_image, restored_image)
+        except (OSError, ValueError) as error:
             logger.exception("Could not undo rename %s", renamed)
             QMessageBox.warning(self, "Rückgängigmachen fehlgeschlagen", str(error))
             return

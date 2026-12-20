@@ -19,7 +19,9 @@ Die Anwendung enthält drei Tabs:
    es erfolgt keine perspektivische Entzerrung. Vorschau und Stapelverarbeitung
    verwenden dieselben Einstellungen.
 3. **VERARBEITUNG STARTEN** drücken. Mit **Abbrechen** wird nach dem aktuellen
-   Verarbeitungsschritt gestoppt; fertige PDFs bleiben erhalten.
+   Verarbeitungsschritt gestoppt; fertige PDFs bleiben erhalten. Im Zielordner
+   wird ein Unterordner `Originale` angelegt, der unveränderte Kopien der
+   verarbeiteten Fotos unter ihren ursprünglichen Dateinamen enthält.
 
 Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
 Ordnerdialog gewählte Ort wird für spätere Ordnerauswahlen gemerkt, auch nach
@@ -38,14 +40,17 @@ geladen; große Vorschauen sind auf etwa 16 Megapixel begrenzt.
 2. Die direkt darin enthaltenen Bild- und PDF-Dateien werden alphabetisch
    durchgegangen. Bei PDFs wird die erste Seite als Vorschau angezeigt. Den
    neuen Dateinamen ohne Erweiterung eingeben und **Speichern & Weiter**
-   drücken. Die ursprüngliche Erweiterung bleibt erhalten.
+   drücken. Die ursprüngliche Erweiterung bleibt erhalten. Zu einem PDF wird
+   das gleichnamige Bild im Unterordner `Originale` automatisch mit umbenannt.
+   Mehrdeutige Zuordnungen oder Namenskonflikte werden gemeldet; dabei wird
+   keine der Dateien überschrieben.
 3. **Überspringen** lässt eine Datei unverändert; **Abbrechen** beendet den
    Durchlauf. Bereits umbenannte Dateien behalten ihren neuen Namen.
 4. Schnellvorlagen setzen ihren Präfix vor den Namen. Unter **Vorlagen
    verwalten...** lassen sich Vorlagen hinzufügen, umbenennen, löschen und
    sortieren. **F1–F8** wählen die ersten acht Vorlagen; **Enter** speichert
    die aktuelle Datei, **Pfeil rechts** überspringt sie und **Strg+Z** macht
-   die letzte Umbenennung rückgängig.
+   die letzte Umbenennung einschließlich des zugehörigen Originalbilds rückgängig.
 
 ### Dateien zusammenfassen
 
@@ -73,7 +78,8 @@ zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als
 erledigt gewertet, wenn der Erfolg gespeichert ist und die PDF-Ausgabe noch
 den gespeicherten Dateidaten entspricht. **Strg+Z** stellt eine Datei nur wieder her, wenn sie seit der
-Umbenennung nicht verändert wurde und der ursprüngliche Name frei ist.
+Umbenennung nicht verändert wurde und der ursprüngliche Name frei ist. Bei
+zugehörigen Originalbildern gilt dies für beide Dateien.
 
 Fortschritt und Schnellvorlagen werden in `progress.sqlite3` im lokalen
 Anwendungsdatenordner gespeichert. Fehlerprotokolle stehen dort in
@@ -96,7 +102,11 @@ nicht verändert.
 Vorhandene PDFs und doppelte Ausgabenamen werden vor dem Start als
 Namenskonflikt gemeldet. Auch später auftretende Konflikte werden nicht
 überschrieben. Fehlerhafte Bilder werden gemeldet; die übrigen werden weiter
-verarbeitet. Die Originaldateien bleiben unverändert.
+verarbeitet. Gleichnamige Originalkopien werden nur wiederverwendet, wenn ihr
+Inhalt übereinstimmt; bei anderem Inhalt wird das Bild nicht verarbeitet und
+die vorhandene Kopie bleibt erhalten. Fehlende Kopien bereits erledigter
+Bilder werden beim Fortsetzen nachgetragen. Die Quelldateien bleiben
+unverändert. Kopien im Zielordner ersetzen keine separate Datensicherung.
 
 ## EXE erstellen
 

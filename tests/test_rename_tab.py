@@ -14,7 +14,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from pypdf import PdfReader
 
+from batch import process_batch
 from document_group import build_document
+from original_files import rename_with_original, rename_without_overwrite
 from progress_store import ProgressStore
 from rename_tab import RenameTab, list_supported_files, validate_new_name
 
@@ -128,6 +130,120 @@ class RenameTabTests(unittest.TestCase):
             renamed = root / "renamed-scan.pdf"
             self.assertFalse(source.exists())
             self.assertEqual(renamed.read_bytes(), original_bytes)
+            tab.preview_pool.waitForDone()
+            tab.close()
+
+    def test_pdf_renames_original_and_undo_restores_both_after_reopening(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_folder = root / "input"
+            input_folder.mkdir()
+            input_photo = input_folder / "scan.JPG"
+            photo_bytes = self.make_image(input_photo, "red")
+            result = process_batch([input_photo], root, 160, Event(), lambda *_: None)
+            self.assertEqual((result.succeeded, result.failed), (1, 0))
+            source = root / "scan.pdf"
+            pdf_bytes = source.read_bytes()
+            originals = root / "Originale"
+            photo = originals / "scan.JPG"
+            self.assertEqual(photo.read_bytes(), photo_bytes)
+            database = root / "progress.sqlite3"
+            tab = RenameTab(store=ProgressStore(database))
+            with patch("rename_tab.QMessageBox.information"), patch(
+                "rename_tab.QMessageBox.warning"
+            ) as warning:
+                tab.start_with_folder(root, action="new")
+                self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
+                tab.new_name_edit.setText("Rechnung")
+                tab.save_and_continue()
+            warning.assert_not_called()
+            self.assertEqual((root / "Rechnung.pdf").read_bytes(), pdf_bytes)
+            self.assertEqual((originals / "Rechnung.JPG").read_bytes(), photo_bytes)
+            self.assertFalse(photo.exists())
+            tab.preview_pool.waitForDone()
+            tab.close()
+
+            restored = RenameTab(store=ProgressStore(database))
+            with patch("rename_tab.QMessageBox.information"):
+                restored.start_with_folder(root, action="resume")
+                restored.undo_last_rename()
+            self.assertEqual(source.read_bytes(), pdf_bytes)
+            self.assertEqual(photo.read_bytes(), photo_bytes)
+            self.assertFalse((originals / "Rechnung.JPG").exists())
+            restored.preview_pool.waitForDone()
+            restored.close()
+
+    def test_original_is_rolled_back_if_pdf_rename_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "scan.pdf"
+            pdf.write_bytes(b"pdf")
+            original = root / "scan.jpg"
+            original.write_bytes(b"photo")
+            new_original = root / "new.jpg"
+
+            def rename(source, destination):
+                if source == pdf:
+                    raise PermissionError("PDF is locked")
+                rename_without_overwrite(source, destination)
+
+            with patch("original_files.rename_without_overwrite", side_effect=rename):
+                with self.assertRaises(PermissionError):
+                    rename_with_original(pdf, root / "new.pdf", original, new_original)
+            self.assertEqual(pdf.read_bytes(), b"pdf")
+            self.assertEqual(original.read_bytes(), b"photo")
+            self.assertFalse(new_original.exists())
+
+    def test_conflicting_original_prevents_both_renames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            Image.new("RGB", (80, 60), "white").save(source, format="PDF")
+            originals = root / "Originale"
+            originals.mkdir()
+            photo = originals / "scan.jpg"
+            photo_bytes = self.make_image(photo, "red")
+            conflict = originals / "new.png"
+            conflict_bytes = self.make_image(conflict, "blue")
+            tab = self.make_tab(root)
+            tab.start_with_folder(root, action="new")
+            self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
+            tab.new_name_edit.setText("new")
+            with patch("rename_tab.QMessageBox.warning") as warning:
+                tab.save_and_continue()
+            warning.assert_called_once()
+            self.assertTrue(source.exists())
+            self.assertFalse((root / "new.pdf").exists())
+            self.assertEqual(photo.read_bytes(), photo_bytes)
+            self.assertEqual(conflict.read_bytes(), conflict_bytes)
+            tab.preview_pool.waitForDone()
+            tab.close()
+
+    def test_modified_original_blocks_undo_of_both_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            Image.new("RGB", (80, 60), "white").save(source, format="PDF")
+            originals = root / "Originale"
+            originals.mkdir()
+            self.make_image(originals / "scan.png", "red")
+            tab = self.make_tab(root)
+            with patch("rename_tab.QMessageBox.information"), patch(
+                "rename_tab.QMessageBox.warning"
+            ) as warning:
+                tab.start_with_folder(root, action="new")
+                self.wait_for(lambda: tab.preview_label.text() != "Vorschau wird geladen...")
+                tab.new_name_edit.setText("new")
+                tab.save_and_continue()
+            warning.assert_not_called()
+            changed = originals / "new.png"
+            changed.write_bytes(b"changed")
+            with patch("rename_tab.QMessageBox.warning") as warning:
+                tab.undo_last_rename()
+            warning.assert_called_once()
+            self.assertTrue((root / "new.pdf").exists())
+            self.assertFalse(source.exists())
+            self.assertEqual(changed.read_bytes(), b"changed")
             tab.preview_pool.waitForDone()
             tab.close()
 

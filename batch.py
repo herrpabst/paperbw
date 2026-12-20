@@ -11,6 +11,7 @@ from PIL import UnidentifiedImageError
 from pypdf import PdfReader
 
 from image_processing import SUPPORTED_EXTENSIONS, load_image, process_image
+from original_files import copy_original
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -71,7 +72,7 @@ def is_valid_pdf(path: Path) -> bool:
 
 def describe_error(error: Exception) -> str:
     if isinstance(error, FileExistsError):
-        return "Die PDF-Datei existiert bereits; sie wurde nicht überschrieben."
+        return "Eine Datei oder ein Ordner existiert bereits; es wurde nichts überschrieben."
     if isinstance(error, PermissionError):
         return "Zugriff verweigert. Bitte Ordnerberechtigungen prüfen."
     if isinstance(error, UnidentifiedImageError):
@@ -134,52 +135,34 @@ def process_batch(
                 )
             except OSError:
                 pass
-        if (
+        completed = (
             resume
             and source_matches
             and record["status"] == "succeeded"
             and output_matches_record
             and is_valid_pdf(output)
-        ):
-            resumed += 1
+        )
+        owned_output = (
+            record is not None
+            and record["status"] == "succeeded"
+            and output_matches_record
+        )
+        previous_output_retained = owned_output and output.exists()
+        if output.exists() and not owned_output:
+            message = describe_error(FileExistsError(output.name))
+            errors.append(f"{path.name}: {message}")
+            if store is not None and source is not None and not previous_output_retained:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    source_stat.st_size, source_stat.st_mtime_ns, "failed",
+                    error=message, output_name=output.name,
+                )
             continue
-
-        if output.exists():
-            if (
-                record is not None
-                and record["status"] == "succeeded"
-                and output_matches_record
-            ):
-                try:
-                    output.unlink()
-                except OSError as error:
-                    message = describe_error(error)
-                    logger.exception("Could not replace prior output for %s", path)
-                    errors.append(f"{path.name}: {message}")
-                    if store is not None and source is not None:
-                        store.put_item(
-                            "processing", source, destination, path.name, path.name,
-                            source_stat.st_size, source_stat.st_mtime_ns, "failed",
-                            error=message, output_name=output.name,
-                        )
-                    continue
-            else:
-                message = describe_error(FileExistsError(output.name))
-                errors.append(f"{path.name}: {message}")
-                if store is not None and source is not None:
-                    store.put_item(
-                        "processing", source, destination, path.name, path.name,
-                        source_stat.st_size, source_stat.st_mtime_ns, "failed",
-                        error=message, output_name=output.name,
-                    )
-                continue
-        if store is not None and source is not None:
-            store.put_item(
-                "processing", source, destination, path.name, path.name,
-                source_stat.st_size, source_stat.st_mtime_ns, "processing",
-                output_name=output.name,
-            )
         try:
+            if completed:
+                copy_original(path, destination, cancelled)
+                resumed += 1
+                continue
             rgb = load_image(path)
             if cancelled.is_set():
                 if store is not None and source is not None:
@@ -191,6 +174,22 @@ def process_batch(
                 break
             processed = process_image(rgb, threshold, levels=levels, deskew=deskew)
             del rgb
+            copy_original(path, destination, cancelled)
+            current_stat = path.stat()
+            if (
+                source_stat.st_size != current_stat.st_size
+                or source_stat.st_mtime_ns != current_stat.st_mtime_ns
+            ):
+                raise ValueError("Die Quelldatei wurde während der Verarbeitung verändert.")
+            if output.exists() and owned_output:
+                output.unlink()
+                previous_output_retained = False
+            if store is not None and source is not None:
+                store.put_item(
+                    "processing", source, destination, path.name, path.name,
+                    source_stat.st_size, source_stat.st_mtime_ns, "processing",
+                    output_name=output.name,
+                )
             save_pdf(processed, output, cancelled, grayscale=levels > 2)
             del processed
             output_stat = output.stat()
@@ -204,7 +203,7 @@ def process_batch(
                 )
             succeeded += 1
         except ProcessingCancelled:
-            if store is not None and source is not None:
+            if store is not None and source is not None and not previous_output_retained:
                 store.put_item(
                     "processing", source, destination, path.name, path.name,
                     source_stat.st_size, source_stat.st_mtime_ns, "pending",
@@ -215,7 +214,7 @@ def process_batch(
             message = describe_error(error)
             logger.exception("Image processing failed for %s", path)
             errors.append(f"{path.name}: {message}")
-            if store is not None and source is not None:
+            if store is not None and source is not None and not previous_output_retained:
                 store.put_item(
                     "processing", source, destination, path.name, path.name,
                     source_stat.st_size, source_stat.st_mtime_ns, "failed",

@@ -112,6 +112,17 @@ class ProgressStore:
                 );
                 """
             )
+            undo_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(undo_history)")
+            }
+            for name, column_type in (
+                ("original_old_name", "TEXT"),
+                ("original_new_name", "TEXT"),
+                ("original_size", "INTEGER"),
+                ("original_modified_ns", "INTEGER"),
+            ):
+                if name not in undo_columns:
+                    connection.execute(f"ALTER TABLE undo_history ADD COLUMN {name} {column_type}")
             initialized = connection.execute(
                 "SELECT value FROM settings WHERE key='templates_initialized'"
             ).fetchone()
@@ -410,14 +421,17 @@ class ProgressStore:
             )
 
     def add_undo(
-        self, source: Path, old_name: str, new_name: str, file_size: int, modified_ns: int
+        self, source: Path, old_name: str, new_name: str, file_size: int, modified_ns: int,
+        original_old_name: str | None = None, original_new_name: str | None = None,
+        original_size: int | None = None, original_modified_ns: int | None = None,
     ) -> None:
         with self._connection() as connection, connection:
             connection.execute(
                 """
                 INSERT INTO undo_history
-                    (source_dir, old_name, new_name, file_size, modified_ns, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (source_dir, old_name, new_name, file_size, modified_ns, created_at,
+                     original_old_name, original_new_name, original_size, original_modified_ns)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     self._key(source),
@@ -426,6 +440,10 @@ class ProgressStore:
                     file_size,
                     modified_ns,
                     timestamp(),
+                    original_old_name,
+                    original_new_name,
+                    original_size,
+                    original_modified_ns,
                 ),
             )
 
@@ -433,7 +451,8 @@ class ProgressStore:
         with self._connection() as connection:
             item = connection.execute(
                 """
-                SELECT id, old_name, new_name, file_size, modified_ns
+                SELECT id, old_name, new_name, file_size, modified_ns,
+                       original_old_name, original_new_name, original_size, original_modified_ns
                 FROM undo_history WHERE source_dir=? AND undone=0
                 ORDER BY id DESC LIMIT 1
                 """,
