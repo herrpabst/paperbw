@@ -41,8 +41,8 @@ einem Neustart.
    die aktuelle Datei, **Pfeil rechts** überspringt sie und **Strg+Z** macht
    die letzte Umbenennung rückgängig.
 
-Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim nächsten Start
-wird der zuletzt verwendete Vorgang zur Fortsetzung angeboten. Beim Öffnen
+Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim Programmstart
+sind Ordner, Dateinamen und Vorschauen zunächst leer. Beim erneuten Öffnen
 eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
 zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als

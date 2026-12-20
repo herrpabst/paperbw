@@ -413,26 +413,6 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.worker_finished)
         self.worker.start()
 
-    def offer_saved_run(self) -> None:
-        try:
-            run = self.progress_store.latest_run()
-        except Exception as error:
-            logger.exception("Could not load saved progress")
-            QMessageBox.critical(
-                self, "Fortschritt nicht verfügbar", f"Gespeicherter Fortschritt konnte nicht geladen werden:\n{error}"
-            )
-            return
-        if run is None or (not run["items"] and not run["state"]):
-            return
-        source = Path(run["source_dir"])
-        if run["kind"] == "processing":
-            self.source_edit.setText(str(source))
-            self.destination_edit.setText(run["destination_dir"])
-            self.start_batch()
-        elif run["kind"] == "rename":
-            self.tabs.setCurrentWidget(self.rename_tab)
-            self.rename_tab.start_with_folder(source)
-
     def batch_progress(self, index: int, total: int, name: str) -> None:
         self.progress.setValue(index - 1)
         self.status.setText(f"Verarbeite Bild {index} von {total}: {name}")
@@ -543,7 +523,6 @@ def main() -> int:
         )
         return 1
     window.show()
-    QTimer.singleShot(0, window.offer_saved_run)
     return app.exec()
 
 

@@ -10,6 +10,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
+import main
 from main import MainWindow
 from progress_store import ProgressStore
 
@@ -157,7 +158,7 @@ class GuiTests(unittest.TestCase):
             self.assertEqual((target / "scan.pdf").read_bytes(), first_pdf)
             resumed.close()
 
-    def test_application_startup_offers_the_most_recent_saved_run(self):
+    def test_application_startup_does_not_restore_saved_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "in"
@@ -168,33 +169,53 @@ class GuiTests(unittest.TestCase):
             Image.new("RGB", (40, 60), "white").save(image)
             stat = image.stat()
             store = ProgressStore(root / "progress.sqlite3")
-            store.ensure_run("processing", source, target)
-            store.put_item(
-                "processing",
-                source,
-                target,
-                image.name,
-                image.name,
-                stat.st_size,
-                stat.st_mtime_ns,
-                "failed",
-                error="test failure",
-            )
-            window = MainWindow(store)
+            for kind, destination in (("processing", target), ("rename", source)):
+                with self.subTest(kind=kind):
+                    store.ensure_run(kind, source, destination)
+                    store.put_item(
+                        kind, source, destination, image.name, image.name,
+                        stat.st_size, stat.st_mtime_ns, "failed", error="test failure",
+                    )
+                    windows = []
 
-            with patch("main.choose_existing_run", return_value="cancel") as prompt:
-                window.offer_saved_run()
+                    def create_window():
+                        window = MainWindow(store)
+                        windows.append(window)
+                        return window
 
-            self.assertEqual(
-                os.path.normcase(window.source_edit.text()),
-                os.path.normcase(str(source)),
-            )
-            self.assertEqual(
-                os.path.normcase(window.destination_edit.text()),
-                os.path.normcase(str(target)),
-            )
-            self.assertEqual(prompt.call_count, 1)
-            window.close()
+                    def inspect_startup():
+                        self.app.processEvents()
+                        window = windows[0]
+                        self.assertEqual(window.tabs.currentIndex(), 0)
+                        self.assertEqual(window.source_edit.text(), "")
+                        self.assertEqual(window.destination_edit.text(), "")
+                        self.assertIsNone(window.preview_path)
+                        self.assertTrue(window.original_image.isNull())
+                        self.assertTrue(window.binary_image.isNull())
+                        self.assertEqual(window.rename_tab.folder_selector.path_edit.text(), "")
+                        self.assertEqual(window.rename_tab.new_name_edit.text(), "")
+                        self.assertEqual(window.rename_tab.document_name_edit.text(), "")
+                        self.assertTrue(window.rename_tab.current_preview.isNull())
+                        self.assertIsNotNone(store.get_run(kind, source, destination))
+                        return 0
+
+                    try:
+                        with (
+                            patch("main.QApplication", return_value=self.app),
+                            patch("main.MainWindow", side_effect=create_window),
+                            patch("main.default_database_path", return_value=root / "log.sqlite3"),
+                            patch("main.RotatingFileHandler"),
+                            patch("main.logging.basicConfig"),
+                            patch("main.choose_existing_run") as processing_prompt,
+                            patch("rename_tab.choose_existing_run") as rename_prompt,
+                            patch.object(self.app, "exec", side_effect=inspect_startup),
+                        ):
+                            self.assertEqual(main.main(), 0)
+                        processing_prompt.assert_not_called()
+                        rename_prompt.assert_not_called()
+                    finally:
+                        for window in windows:
+                            window.close()
 
 
 if __name__ == "__main__":
