@@ -8,6 +8,26 @@ from progress_store import ProgressStore
 
 
 class ProgressStoreTests(unittest.TestCase):
+    def test_legacy_folder_is_only_a_fallback_for_unset_purposes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "state.sqlite3"
+            store = ProgressStore(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute(
+                    "INSERT INTO settings (key, value) VALUES ('last_folder', ?)",
+                    ("old-location",),
+                )
+            store.set_last_folder("processing.source", "source-location")
+            store.set_last_folder("processing.destination", "destination-location")
+            restored = ProgressStore(database)
+            self.assertEqual(restored.get_last_folder("processing.source"), "source-location")
+            self.assertEqual(restored.get_last_folder("processing.destination"), "destination-location")
+            self.assertEqual(restored.get_last_folder("rename.source"), "old-location")
+            self.assertEqual(
+                restored.get_last_folder("processing.preview", legacy_fallback=False), ""
+            )
+
     def test_existing_undo_history_is_migrated_without_losing_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -101,7 +101,9 @@ class MergeTab(QWidget):
         self.worker_result: dict | None = None
         self.closing = False
         layout = QVBoxLayout(self)
-        self.folder_selector = FolderSelector("Quellordner", store, read_only=True)
+        self.folder_selector = FolderSelector(
+            "Quellordner", store, history_key="merge.source", read_only=True
+        )
         self.folder_selector.folder_selected.connect(lambda folder: self.open_folder(Path(folder)))
         layout.addWidget(self.folder_selector)
 

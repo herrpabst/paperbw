@@ -10,10 +10,9 @@ Paperless-ngx bleibt zunächst das Archiv und übernimmt OCR und Volltextsuche.
 - [x] Verarbeitete Originalfotos im Zielordner kopieren und beim Umbenennen
   der zugehörigen PDFs mit umbenennen.
 - [x] Die Oberfläche behutsam um passende Windows-98-Retro-Icons ergänzen.
-- [ ] Den zuletzt verwendeten Ordner für jeden Auswahlzweck getrennt merken.
-- [ ] Beim automatischen lokalen Neubau ein Update-Fenster statt des
-  PowerShell-Terminals anzeigen; eine Fortschrittsanzeige prüfen, sofern
-  sie sich mit vertretbarem Aufwand umsetzen lässt.
+- [x] Den zuletzt verwendeten Ordner für jeden Auswahlzweck getrennt merken.
+- [x] Beim automatischen lokalen Neubau ein Update-Fenster mit Aktivitätsbalken
+  statt des PowerShell-Terminals anzeigen.
 - [ ] iPhone-Import vereinfachen; Importweg und Umgang mit Duplikaten sind
   noch zu klären.
 

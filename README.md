@@ -26,8 +26,11 @@ Windows-Stil bleibt erhalten.
    verarbeiteten Fotos unter ihren ursprünglichen Dateinamen enthält.
 
 Die Ordnerpfade lassen sich markieren und kopieren. Der zuletzt im
-Ordnerdialog gewählte Ort wird für spätere Ordnerauswahlen gemerkt, auch nach
-einem Neustart.
+Ordnerdialog gewählte Ort wird je Auswahlzweck getrennt gemerkt: Quell- und
+Zielordner der Bildverarbeitung, Testbild, Umbenennen und Zusammenfassen.
+Das gilt auch nach einem Neustart; die Felder bleiben dabei zunächst leer.
+Für noch nicht verwendete Ordnerauswahlen dient der zuvor gemeinsam gespeicherte
+Ort als Ausgangspunkt, bis dort ein eigener Ort gewählt wird.
 
 In allen Vorschauen vergrößert oder verkleinert das Mausrad die Ansicht.
 Mit gedrücktem Mausrad lässt sich ein vergrößerter Ausschnitt verschieben.
@@ -122,10 +125,12 @@ Entpacken der Einzeldatei etwas länger dauern.
 Das Skript erstellt außerdem die Verknüpfung **PaperB&W** auf dem Desktop.
 Beim Start über diese Verknüpfung werden lokale Änderungen am Quellcode erkannt
 und die EXE bei Bedarf neu gebaut. Dazu müssen der Projektordner und seine
-Python-Umgebung vorhanden bleiben. Die erste Prüfung nach dieser Umstellung
-baut die EXE einmal neu. Wenn der Build fehlschlägt, wird eine Fehlermeldung
-angezeigt und die alte EXE nicht gestartet. Ein GitHub-Update wird nicht
-automatisch heruntergeladen. Die EXE kann weiterhin eigenständig auf anderen
+Python-Umgebung vorhanden bleiben. Während des Neubaus erscheint ein
+Update-Fenster statt eines Terminals. Der Laufbalken zeigt Aktivität, aber
+keinen geschätzten Prozentwert. Ohne Änderungen startet die Anwendung ohne
+Update-Fenster. Wenn der Build fehlschlägt, zeigt ein Fehlerdialog auf Wunsch
+die Build-Ausgabe; die alte EXE wird nicht gestartet. Ein GitHub-Update wird
+nicht automatisch heruntergeladen. Die EXE kann weiterhin eigenständig auf anderen
 Rechnern verwendet werden, dort aber ohne automatische Neubauten.
 Eine bereits vorhandene Verknüpfung gleichen Namens wird nur aktualisiert,
 wenn sie zu diesem Projekt gehört. Nach dem Verschieben des Projektordners

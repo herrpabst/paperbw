@@ -145,18 +145,26 @@ class ProgressStore:
     def _key(path: Path | str) -> str:
         return os.path.normcase(os.path.abspath(os.fspath(path)))
 
-    def get_last_folder(self) -> str:
+    def get_last_folder(self, purpose: str, *, legacy_fallback: bool = True) -> str:
+        if not purpose:
+            raise ValueError("Für den Ordnerverlauf ist ein Zweck erforderlich.")
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT value FROM settings WHERE key='last_folder'"
+                "SELECT value FROM settings WHERE key=?", (f"last_folder:{purpose}",)
             ).fetchone()
+            if row is None and legacy_fallback:
+                row = connection.execute(
+                    "SELECT value FROM settings WHERE key='last_folder'"
+                ).fetchone()
             return row["value"] if row is not None else ""
 
-    def set_last_folder(self, folder: str) -> None:
+    def set_last_folder(self, purpose: str, folder: str) -> None:
+        if not purpose:
+            raise ValueError("Für den Ordnerverlauf ist ein Zweck erforderlich.")
         with self._connection() as connection, connection:
             connection.execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES ('last_folder', ?)",
-                (folder,),
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (f"last_folder:{purpose}", folder),
             )
 
     def get_run(self, kind: str, source: Path, destination: Path) -> dict | None:

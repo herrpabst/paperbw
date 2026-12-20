@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from batch import BatchResult, describe_error, is_valid_pdf, process_batch, validate_folders
-from folder_selector import FolderSelector
+from folder_selector import FolderSelector, initial_folder, remember_folder
 from image_processing import load_image, process_image
 from merge_tab import MergeTab
 from preview_canvas import PreviewCanvas
@@ -184,10 +184,10 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
 
         self.source_edit = self.add_folder_row(
-            layout, "Quellordner (Ordner mit den Originalfotos)"
+            layout, "Quellordner (Ordner mit den Originalfotos)", "processing.source"
         )
         self.destination_edit = self.add_folder_row(
-            layout, "Zielordner (Hier werden die fertigen Bilder gespeichert)"
+            layout, "Zielordner (Hier werden die fertigen Bilder gespeichert)", "processing.destination"
         )
 
         preview_group = QGroupBox("Testvorschau")
@@ -259,8 +259,8 @@ class MainWindow(QMainWindow):
         self.original_image = QImage()
         self.binary_image = QImage()
 
-    def add_folder_row(self, layout: QVBoxLayout, title: str) -> QLineEdit:
-        selector = FolderSelector(title, self.progress_store, parent=self)
+    def add_folder_row(self, layout: QVBoxLayout, title: str, history_key: str) -> QLineEdit:
+        selector = FolderSelector(title, self.progress_store, history_key=history_key, parent=self)
         selector.folder_selected.connect(selector.path_edit.setText)
         self.folder_buttons.append(selector.browse_button)
         layout.addWidget(selector)
@@ -273,13 +273,19 @@ class MainWindow(QMainWindow):
         return label
 
     def select_preview(self) -> None:
+        current = str(self.preview_path.parent) if self.preview_path else ""
+        initial = initial_folder(
+            self.progress_store, "processing.preview", self, current,
+            self.source_edit.text().strip(), legacy_fallback=False,
+        )
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Testbild auswählen",
-            self.source_edit.text(),
+            initial,
             "Bilder (*.jpg *.jpeg *.png *.bmp *.tif *.tiff);;Alle Dateien (*)",
         )
         if path:
+            remember_folder(self.progress_store, "processing.preview", str(Path(path).parent), self)
             if self.preview_path != Path(path):
                 self.original_label.clear_image("Vorschau wird berechnet...")
                 self.binary_label.clear_image("Vorschau wird berechnet...")

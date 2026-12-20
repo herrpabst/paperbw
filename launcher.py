@@ -6,9 +6,15 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
+from typing import Callable
 
-from PySide6.QtCore import QLockFile
+from PySide6.QtCore import QLockFile, QThread, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication, QLabel, QMessageBox, QProgressBar, QStyleFactory, QVBoxLayout, QWidget,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -30,7 +36,9 @@ def source_fingerprint(root: Path) -> str:
     return digest.hexdigest()
 
 
-def ensure_built(root: Path) -> Path:
+def ensure_built(
+    root: Path, status: Callable[[str], None] | None = None, *, stream_output: bool = False,
+) -> Path:
     build_dir = root / "build"
     dist = root / "dist"
     executable = dist / "PaperB&W.exe"
@@ -38,8 +46,11 @@ def ensure_built(root: Path) -> Path:
     build_dir.mkdir(exist_ok=True)
     dist.mkdir(exist_ok=True)
     lock = QLockFile(str(build_dir / "launcher.lock"))
-    if not lock.tryLock(600000):
-        raise RuntimeError("Der Build ist gesperrt. Bitte erneut versuchen.")
+    if not lock.tryLock(0):
+        if status:
+            status("Ein anderer Build wird abgewartet ...")
+        if not lock.tryLock(600000):
+            raise RuntimeError("Der Build ist gesperrt. Bitte erneut versuchen.")
     try:
         fingerprint = source_fingerprint(root)
         if (
@@ -49,18 +60,30 @@ def ensure_built(root: Path) -> Path:
         ):
             return executable
 
-        print("Änderungen erkannt. PaperB&W wird neu gebaut; bitte warten...", flush=True)
+        if status:
+            status("Änderungen erkannt. PaperB&W wird neu gebaut ...")
         with tempfile.TemporaryDirectory(prefix="launcher-", dir=build_dir) as temporary:
             staging = Path(temporary)
+            python = Path(sys.executable)
+            if python.name.lower() == "pythonw.exe":
+                python = python.with_name("python.exe")
+            environment = os.environ.copy()
+            environment["PYTHONIOENCODING"] = "utf-8"
             subprocess.run(
                 [
-                    sys.executable, "-m", "PyInstaller", "--noconfirm",
+                    str(python), "-m", "PyInstaller", "--noconfirm",
                     "--distpath", str(staging / "dist"),
                     "--workpath", str(staging / "work"),
                     str(root / "paperbw.spec"),
                 ],
                 cwd=root,
                 check=True,
+                stdout=None if stream_output else subprocess.PIPE,
+                stderr=None if stream_output else subprocess.STDOUT,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=0 if stream_output else getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=environment,
             )
             if source_fingerprint(root) != fingerprint:
                 raise RuntimeError(
@@ -77,16 +100,110 @@ def ensure_built(root: Path) -> Path:
         lock.unlock()
 
 
+class BuildWorker(QThread):
+    status_changed = Signal(str)
+    completed = Signal(object, str, str)
+
+    def __init__(self, root: Path):
+        super().__init__()
+        self.root = root
+
+    def run(self) -> None:
+        try:
+            executable = ensure_built(self.root, self.status_changed.emit)
+        except Exception as error:
+            details = traceback.format_exc()
+            if isinstance(error, subprocess.CalledProcessError) and error.output:
+                details += "\n\nBuild-Ausgabe:\n" + str(error.output)[-30000:]
+            self.completed.emit(None, str(error), details)
+            return
+        self.completed.emit(executable, "", "")
+
+
+class BuildWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.allow_close = False
+        self.setWindowTitle("PaperB&W wird aktualisiert")
+        self.setWindowIcon(QIcon(str(ROOT / "scanner.ico")))
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowCloseButtonHint)
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        self.status = QLabel("PaperB&W wird vorbereitet ...")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        layout.addWidget(self.progress)
+        layout.addWidget(QLabel("Bitte warten. Die Dauer hängt vom System ab."))
+
+    def show_status(self, text: str) -> None:
+        self.status.setText(text)
+        if not self.isVisible():
+            self.show()
+
+    def closeEvent(self, event) -> None:
+        if self.allow_close:
+            event.accept()
+        else:
+            event.ignore()
+
+
+def gui_main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("PaperB&W")
+    app.setQuitOnLastWindowClosed(False)
+    if "windows" in [name.lower() for name in QStyleFactory.keys()]:
+        app.setStyle(QStyleFactory.create("windows"))
+    window = BuildWindow()
+    worker = BuildWorker(ROOT)
+    exit_code = 0
+
+    def finished(executable: Path | None, error: str, details: str) -> None:
+        nonlocal exit_code
+        worker.wait()
+        if not error:
+            try:
+                subprocess.Popen([str(executable)], cwd=executable.parent)
+            except OSError as launch_error:
+                error = str(launch_error)
+                details = traceback.format_exc()
+        window.allow_close = True
+        window.close()
+        if error:
+            exit_code = 1
+            message = QMessageBox()
+            message.setIcon(QMessageBox.Icon.Critical)
+            message.setWindowTitle("PaperB&W konnte nicht gestartet werden")
+            message.setText(
+                "PaperB&W konnte nicht aktuell gebaut oder gestartet werden. "
+                "Die alte EXE wurde nicht gestartet."
+            )
+            message.setInformativeText(error)
+            if details:
+                message.setDetailedText(details)
+            message.exec()
+        app.quit()
+
+    worker.status_changed.connect(window.show_status)
+    worker.completed.connect(finished)
+    worker.start()
+    app.exec()
+    return exit_code
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
+    if not args.build_only:
+        return gui_main()
     try:
-        executable = ensure_built(ROOT)
-        if not args.build_only:
-            subprocess.Popen([str(executable)], cwd=executable.parent)
+        ensure_built(ROOT, lambda text: print(text, flush=True), stream_output=True)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"PaperB&W konnte nicht aktuell gebaut oder gestartet werden: {error}", file=sys.stderr)
+        if isinstance(error, subprocess.CalledProcessError) and error.output:
+            print(error.output, file=sys.stderr)
         return 1
     return 0
 

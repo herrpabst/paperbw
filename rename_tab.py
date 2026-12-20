@@ -54,7 +54,9 @@ class RenameTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
 
-        self.folder_selector = FolderSelector("Quellordner", self.store, read_only=True)
+        self.folder_selector = FolderSelector(
+            "Quellordner", self.store, history_key="rename.source", read_only=True
+        )
         self.folder_selector.folder_selected.connect(
             lambda folder: self.start_with_folder(Path(folder))
         )
