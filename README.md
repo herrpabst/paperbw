@@ -8,6 +8,7 @@ Graustufen- oder Schwarz-Weiß-PDFs für Paperless-ngx um.
 Die Anwendung enthält zwei Tabs. Wichtige Aktionen und Ordnerauswahlen
 verwenden eigene Pixel-Icons im Retro-Stil; der bestehende klassische
 Windows-Stil bleibt erhalten.
+Eine kurze Einführung ist im Programm über **Hilfe → Anleitung...** erreichbar.
 
 ### Bildverarbeitung
 
@@ -102,11 +103,8 @@ nicht verändert.
 Vorhandene PDFs und doppelte Ausgabenamen werden vor dem Start als
 Namenskonflikt gemeldet. Auch später auftretende Konflikte werden nicht
 überschrieben. Fehlerhafte Bilder werden gemeldet; die übrigen werden weiter
-verarbeitet. Gleichnamige Originalkopien werden nur wiederverwendet, wenn ihr
-Inhalt übereinstimmt; bei anderem Inhalt wird das Bild nicht verarbeitet und
-die vorhandene Kopie bleibt erhalten. Fehlende Kopien bereits erledigter
-Bilder werden beim Fortsetzen nachgetragen. Die Quelldateien bleiben
-unverändert. Kopien im Zielordner ersetzen keine separate Datensicherung.
+verarbeitet. Die Quelldateien bleiben unverändert; eine separate
+Datensicherung wird empfohlen.
 
 ## EXE erstellen
 

@@ -13,7 +13,7 @@ from PIL import Image
 import cv2
 import numpy as np
 from PySide6.QtWidgets import QApplication, QLabel, QStyle, QStyleOptionSlider
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QTimer, Qt
 from PySide6.QtTest import QTest
 from pypdf import PdfReader
 
@@ -42,6 +42,30 @@ class GuiTests(unittest.TestCase):
             and not window.preview_busy and not window.preview_dirty
             and not window.binary_image.isNull()
         )
+
+    def test_help_menu_opens_scrollable_read_only_tutorial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
+            self.addCleanup(window.close)
+            window.show()
+            menus = window.menuBar().actions()
+            help_menu = next(action.menu() for action in menus if action.text() == "Hilfe")
+            tutorial = {}
+
+            def close_dialog():
+                dialog = self.app.activeModalWidget()
+                if dialog is not None:
+                    tutorial["text"] = dialog.text.toPlainText()
+                    tutorial["read_only"] = dialog.text.isReadOnly()
+                    tutorial["scroll_max"] = dialog.text.verticalScrollBar().maximum()
+                    dialog.reject()
+
+            QTimer.singleShot(100, close_dialog)
+            help_menu.actions()[0].trigger()
+            self.assertTrue(tutorial["read_only"])
+            self.assertGreater(tutorial["scroll_max"], 0)
+            self.assertIn("BILDVERARBEITUNG", tutorial["text"])
+            self.assertIn("DATEIEN BEARBEITEN", tutorial["text"])
 
     def test_retro_icons_are_attached_to_the_primary_actions(self):
         with tempfile.TemporaryDirectory() as directory:

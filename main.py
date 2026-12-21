@@ -36,6 +36,7 @@ from batch import (
     BatchResult, describe_error, is_valid_pdf, list_source_images, process_batch, validate_folders,
 )
 from folder_selector import FolderSelector
+from help_dialog import HelpDialog
 from image_processing import load_image, process_image
 from merge_tab import MergeTab
 from preview_canvas import PreviewCanvas
@@ -171,6 +172,10 @@ class MainWindow(QMainWindow):
         self.closing = False
         self.folder_buttons: list[QPushButton] = []
         self.progress_store = progress_store or ProgressStore()
+
+        help_menu = self.menuBar().addMenu("Hilfe")
+        help_action = help_menu.addAction("Anleitung...")
+        help_action.triggered.connect(self.show_help)
 
         tabs = QTabWidget()
         self.tabs = tabs
@@ -655,6 +660,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Verarbeitung mit Fehlern", "Die Verarbeitung wurde mit Fehlern beendet.\n\n" + details)
         else:
             QMessageBox.information(self, "Erfolg", "SUCCESS – Verarbeitung erfolgreich abgeschlossen!\n\n" + details)
+
+    def show_help(self) -> None:
+        HelpDialog(self).exec()
 
     def closeEvent(self, event) -> None:
         merge_worker = self.merge_tab.worker
