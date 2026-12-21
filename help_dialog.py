@@ -24,12 +24,14 @@ BILDVERARBEITUNG
 DATEIEN BEARBEITEN
 
 Wähle einen Quellordner. Die Liste enthält unterstützte Bilder und PDFs
-in alphabetischer Reihenfolge. „Aktualisieren“ liest den Ordner erneut ein.
+in alphabetischer Reihenfolge. Der zuletzt verwendete Ordner wird beim Start
+automatisch geladen. „Aktualisieren“ liest den Ordner erneut ein.
 Die Vorschau zeigt bei PDFs die erste Seite.
 
 • Umbenennen: Wähle genau eine Datei und klicke auf „Umbenennen“. Gib den
   neuen Namen ohne Dateiendung ein. Im Dialog kannst du Schnellvorlagen
-  anwenden und über „Vorlagen verwalten“ ändern.
+  aus der Liste auswählen und über „Vorlagen verwalten“ ändern. „Keine“
+  entfernt einen zuvor über die Liste hinzugefügten Vorlagenpräfix.
 • Löschen: Wähle eine oder mehrere Dateien und klicke auf „Löschen“.
   Bestätige die Rückfrage; das Löschen ist nicht rückgängig zu machen.
 • Zusammenführen: Wähle die gewünschten Dateien mit Strg oder Umschalt aus.

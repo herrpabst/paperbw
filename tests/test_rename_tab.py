@@ -282,6 +282,9 @@ class RenameTabTests(unittest.TestCase):
             index = tab.current_index
             QTest.keyClick(tab.new_name_edit, Qt.Key.Key_Right)
             self.assertEqual(tab.current_index, index)
+            tab.template_controls.template_list.setFocus()
+            QTest.keyClick(tab.template_controls.template_list, Qt.Key.Key_Right)
+            self.assertEqual(tab.current_index, index)
             tab.preview_pool.waitForDone()
             tab.close()
 

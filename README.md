@@ -37,8 +37,9 @@ Zielordner der Bildverarbeitung und Dateien bearbeiten.
 Das gilt auch nach einem Neustart. Die zuletzt gewählten Quell- und Zielordner
 stehen dann direkt in den Feldern. In der Bildverarbeitung können sie geändert
 oder erneut verwendet werden; manuelle Änderungen werden nach Abschluss der
-Eingabe gespeichert. In **Dateien bearbeiten** lädt **Aktualisieren** den
-angezeigten Quellordner, ohne ihn erneut suchen zu müssen.
+Eingabe gespeichert. In **Dateien bearbeiten** wird der zuletzt verwendete
+Quellordner beim Start automatisch geladen. **Aktualisieren** liest ihn bei
+Bedarf erneut ein.
 Für noch nicht verwendete Ordnerauswahlen dient der zuvor gemeinsam gespeicherte
 Ort als Ausgangspunkt, bis dort ein eigener Ort gewählt wird.
 
@@ -55,8 +56,9 @@ geladen; große Vorschauen sind auf etwa 16 Megapixel begrenzt.
 2. Eine Datei auswählen und **Umbenennen** wählen oder eine bzw. mehrere
    Dateien auswählen und **Löschen** wählen. Beim Umbenennen bleibt die
    Dateierweiterung erhalten; andere Dateien und vorhandene `Originale`-Ordner
-   werden nicht verändert. Schnellvorlagen lassen sich direkt im Dialog
-   anwenden und verwalten.
+   werden nicht verändert. Schnellvorlagen lassen sich in der scrollbaren
+   Liste auswählen und direkt im Dialog verwalten. **Keine** entfernt den
+   zuletzt angewendeten Vorlagenpräfix.
 3. Zum Zusammenführen die gewünschten Dateien mit Strg oder Umschalt mehrfach auswählen. Sie
    werden in der Reihenfolge der Liste zusammengefügt. Eingabe-PDFs werden
    seitenweise übernommen, Bilder als PDF-Seiten ergänzt.
@@ -75,7 +77,8 @@ Reiter zur Fortsetzung angeboten.
 Beide Arbeitsabläufe speichern ihren Fortschritt lokal. Beim Programmstart
 werden die Ordnerfelder wie oben beschrieben vorbelegt. Die Bildverarbeitung
 zeigt das erste unterstützte Bild des gespeicherten Quellordners automatisch
-in der Vorschau; die anderen Vorgänge bleiben zunächst geschlossen. Beim erneuten Öffnen
+in der Vorschau; **Dateien bearbeiten** lädt seinen gespeicherten Ordner.
+Beim erneuten Öffnen
 eines Ordners mit Fortschritt kann der Vorgang fortgesetzt, neu gestartet oder
 zurückgesetzt werden. Geänderte Dateien werden anhand von Dateigröße und
 Änderungszeit erkannt; bei der Bildverarbeitung wird eine Ausgabe nur dann als

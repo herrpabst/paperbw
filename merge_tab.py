@@ -5,7 +5,7 @@ import sqlite3
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QItemSelectionModel, QThread, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QListWidget,
@@ -167,7 +167,19 @@ class MergeTab(QWidget):
             shortcut.activated.connect(lambda i=index: self.template_controls.apply(i))
             self.shortcuts.append(shortcut)
 
+        self.initial_folder_timer = QTimer(self)
+        self.initial_folder_timer.setSingleShot(True)
+        self.initial_folder_timer.timeout.connect(self.load_initial_folder)
+        if self.folder_selector.path_edit.text().strip():
+            self.initial_folder_timer.start(0)
+
+    def load_initial_folder(self) -> None:
+        folder = self.folder_selector.path_edit.text().strip()
+        if folder and self.folder is None:
+            self.open_folder(Path(folder))
+
     def open_folder(self, folder: Path) -> None:
+        self.initial_folder_timer.stop()
         try:
             paths = list_supported_files(folder)
             run = self.store.get_run("rename", folder, folder)
@@ -329,6 +341,8 @@ class MergeTab(QWidget):
         name_row.addWidget(name_edit, 1)
         dialog_layout.addLayout(name_row)
         templates = TemplateControls(self.store, lambda: name_edit)
+        templates.templates_changed.connect(self.template_controls.refresh)
+        templates.templates_changed.connect(self.template_controls.templates_changed.emit)
         dialog_layout.addWidget(templates)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -450,6 +464,7 @@ class MergeTab(QWidget):
             self.status.setText(f"Dokument erstellt: {worker.destination.name}")
 
     def prepare_to_close(self) -> None:
+        self.initial_folder_timer.stop()
         if self.worker is not None:
             self.worker.cancelled.set()
         self.preview.shutdown()

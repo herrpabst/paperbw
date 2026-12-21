@@ -10,9 +10,9 @@ from unittest.mock import patch
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QItemSelectionModel, QTimer, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
 from pypdf import PdfReader, PdfWriter
 
 from document_group import build_document
@@ -20,6 +20,7 @@ from main import MainWindow
 from merge_tab import MergeTab
 from progress_store import ProgressStore
 from rename_tab import RenameTab
+from template_controls import TemplateControls, TemplateManagerDialog
 
 
 class MergeTabTests(unittest.TestCase):
@@ -187,6 +188,54 @@ class MergeTabTests(unittest.TestCase):
                 [tab.file_list.item(i).text() for i in range(tab.file_list.count())],
                 ["a.pdf", "b.pdf"],
             )
+
+    def test_saved_folder_is_loaded_automatically_on_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_pdf(root / "b.pdf", 100)
+            self.make_pdf(root / "a.pdf", 100)
+            store = ProgressStore(root / "state.sqlite3")
+            store.set_last_folder("merge.source", str(root))
+            tab = MergeTab(store)
+            self.addCleanup(tab.close)
+            self.wait_for(lambda: tab.folder == root)
+            self.assertEqual(
+                [tab.file_list.item(i).text() for i in range(tab.file_list.count())],
+                ["a.pdf", "b.pdf"],
+            )
+            self.assertEqual(tab.file_list.selectedItems(), [])
+
+    def test_manual_folder_selection_prevents_startup_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_folder = root / "old"
+            new_folder = root / "new"
+            old_folder.mkdir()
+            new_folder.mkdir()
+            self.make_pdf(old_folder / "old.pdf", 100)
+            self.make_pdf(new_folder / "new.pdf", 100)
+            store = ProgressStore(root / "state.sqlite3")
+            store.set_last_folder("merge.source", str(old_folder))
+            tab = MergeTab(store)
+            self.addCleanup(tab.close)
+            tab.open_folder(new_folder)
+            self.app.processEvents()
+            self.assertEqual(tab.folder, new_folder)
+            self.assertEqual(tab.file_list.item(0).text(), "new.pdf")
+
+    def test_unavailable_saved_folder_is_reported_at_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "missing"
+            store = ProgressStore(root / "state.sqlite3")
+            store.set_last_folder("merge.source", str(missing))
+            tab = MergeTab(store)
+            self.addCleanup(tab.close)
+            with patch("merge_tab.QMessageBox.warning") as warning:
+                self.wait_for(lambda: not tab.initial_folder_timer.isActive())
+            warning.assert_called_once()
+            self.assertIsNone(tab.folder)
+            self.assertEqual(tab.folder_selector.path_edit.text(), str(missing))
 
     def test_changed_source_is_not_deleted_and_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -390,8 +439,109 @@ class MergeTabTests(unittest.TestCase):
             window.merge_tab.name_edit.setText("Dokument")
             window.merge_tab.template_controls.apply(0)
             self.assertEqual(window.merge_tab.name_edit.text(), "Neu_Dokument")
-            self.assertEqual(window.merge_tab.template_controls.buttons_layout.itemAt(0).widget().text(), "Neu")
+            self.assertEqual(window.merge_tab.template_controls.template_list.item(1).text(), "Neu")
             window.close()
+
+    def test_template_list_applies_replaces_and_clears_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tab = self.make_tab(Path(directory))
+            controls = tab.template_controls
+            names = [template["prefix"] for template in tab.store.get_templates()]
+            tab.name_edit.setText("Dokument")
+            self.assertEqual(controls.template_list.item(0).text(), "Keine")
+            controls.template_list.setCurrentRow(1)
+            self.assertEqual(tab.name_edit.text(), names[0] + "Dokument")
+            controls.apply(1)
+            self.assertEqual(controls.template_list.currentRow(), 2)
+            self.assertEqual(tab.name_edit.text(), names[1] + "Dokument")
+            controls.template_list.setCurrentRow(0)
+            self.assertEqual(tab.name_edit.text(), "Dokument")
+            tab.name_edit.setText(names[0] + "Manuell")
+            controls.template_list.setCurrentRow(1)
+            controls.template_list.setCurrentRow(0)
+            self.assertEqual(tab.name_edit.text(), names[0] + "Manuell")
+
+    def test_template_list_stays_scrollable_and_keeps_filename_after_management(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tab = self.make_tab(Path(directory))
+            tab.show()
+            controls = tab.template_controls
+            controls.template_list.setCurrentRow(1)
+            tab.name_edit.setText(tab.name_edit.text() + "Dokument")
+            before = tab.name_edit.text()
+            height = controls.template_list.height()
+
+            dialog = TemplateManagerDialog(tab.store.get_templates(), controls)
+
+            def add_templates():
+                for index in range(20):
+                    dialog.templates.append({
+                        "name": f"Vorlage {index}", "prefix": f"Vorlage{index}_",
+                        "document_type": None, "tags": [],
+                    })
+                return QDialog.DialogCode.Accepted
+
+            with patch("template_controls.TemplateManagerDialog", return_value=dialog), patch.object(
+                dialog, "exec", side_effect=add_templates
+            ):
+                controls.manage()
+            self.app.processEvents()
+            self.assertEqual(tab.name_edit.text(), before)
+            self.assertEqual(controls.template_list.currentRow(), 1)
+            self.assertEqual(controls.template_list.height(), height)
+            self.assertGreater(controls.template_list.verticalScrollBar().maximum(), 0)
+            self.assertGreaterEqual(
+                controls.template_list.viewport().height(),
+                6 * controls.template_list.sizeHintForRow(0),
+            )
+
+            def rename_template():
+                dialog.templates[0]["name"] = "Geändert"
+                dialog.templates[0]["prefix"] = "Geändert_"
+                return QDialog.DialogCode.Accepted
+
+            with patch("template_controls.TemplateManagerDialog", return_value=dialog), patch.object(
+                dialog, "exec", side_effect=rename_template
+            ):
+                controls.manage()
+            self.assertEqual(tab.name_edit.text(), before)
+            self.assertEqual(controls.template_list.currentRow(), -1)
+            controls.template_list.setCurrentRow(0)
+            self.assertEqual(tab.name_edit.text(), "Dokument")
+
+    def test_rename_dialog_shares_managed_templates_and_keeps_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tab = self.make_tab(Path(directory))
+            seen = {}
+
+            def use_dialog():
+                dialog = self.app.activeModalWidget()
+                try:
+                    controls = dialog.findChild(TemplateControls)
+                    field = dialog.findChild(QLineEdit)
+                    controls.template_list.setCurrentRow(1)
+                    field.setText(field.text() + "_eingabe")
+                    seen["before"] = field.text()
+                    manager = TemplateManagerDialog(tab.store.get_templates(), controls)
+                    manager.templates.append({
+                        "name": "Neu", "prefix": "Neu_",
+                        "document_type": None, "tags": [],
+                    })
+                    with patch("template_controls.TemplateManagerDialog", return_value=manager), \
+                            patch.object(manager, "exec", return_value=QDialog.DialogCode.Accepted):
+                        controls.manage()
+                    seen["after"] = field.text()
+                    seen["shared"] = [
+                        tab.template_controls.template_list.item(index).text()
+                        for index in range(tab.template_controls.template_list.count())
+                    ]
+                finally:
+                    dialog.reject()
+
+            QTimer.singleShot(0, use_dialog)
+            tab.get_rename_name(Path(directory) / "scan.pdf")
+            self.assertEqual(seen["before"], seen["after"])
+            self.assertIn("Neu", seen["shared"])
 
     def test_merge_controls_fit_at_minimum_window_size(self):
         with tempfile.TemporaryDirectory() as directory:

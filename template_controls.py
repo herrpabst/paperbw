@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
+    QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QInputDialog,
     QListWidget, QMessageBox, QPushButton, QVBoxLayout,
 )
 
@@ -110,19 +110,31 @@ class TemplateControls(QGroupBox):
         self.manage_button.clicked.connect(self.manage)
         header.addWidget(self.manage_button)
         layout.addLayout(header)
-        self.buttons_layout = QGridLayout()
-        layout.addLayout(self.buttons_layout)
+        self.template_list = QListWidget()
+        self.template_list.setFixedHeight(120)
+        self.template_list.currentRowChanged.connect(
+            lambda row: self.apply(row - 1, focus_field=False) if row >= 0 else None
+        )
+        layout.addWidget(self.template_list)
         self.refresh()
 
     def refresh(self) -> None:
-        while self.buttons_layout.count():
-            item = self.buttons_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
-        for index, template in enumerate(self.store.get_templates()):
-            button = QPushButton(template["name"])
-            button.clicked.connect(lambda checked=False, i=index: self.apply(i))
-            self.buttons_layout.addWidget(button, index // 4, index % 4)
+        templates = self.store.get_templates()
+        field = self.field_provider()
+        prefix = self.applied_prefixes.get(field, "")
+        selected = next(
+            (index + 1 for index, template in enumerate(templates)
+             if prefix and template["prefix"] == prefix),
+            -1 if prefix else 0,
+        )
+        self.template_list.blockSignals(True)
+        try:
+            self.template_list.clear()
+            self.template_list.addItem("Keine")
+            self.template_list.addItems([template["name"] for template in templates])
+            self.template_list.setCurrentRow(selected)
+        finally:
+            self.template_list.blockSignals(False)
 
     def manage(self) -> None:
         dialog = TemplateManagerDialog(self.store.get_templates(), self)
@@ -131,20 +143,35 @@ class TemplateControls(QGroupBox):
             self.refresh()
             self.templates_changed.emit()
 
-    def apply(self, index: int) -> None:
+    def apply(self, index: int, *, focus_field: bool = True) -> None:
         templates = self.store.get_templates()
         field = self.field_provider()
-        if not 0 <= index < len(templates) or field is None or not field.isEnabled():
+        if not -1 <= index < len(templates) or field is None or not field.isEnabled():
             return
-        prefix = templates[index]["prefix"]
+        prefix = templates[index]["prefix"] if index >= 0 else ""
         current = field.text()
         previous = self.applied_prefixes.get(field, "")
         if previous and current.startswith(previous):
             current = current[len(previous):]
         field.setText(prefix + current)
         field.setCursorPosition(len(prefix))
-        field.setFocus()
-        self.applied_prefixes[field] = prefix
+        if focus_field:
+            field.setFocus()
+        if prefix:
+            self.applied_prefixes[field] = prefix
+        else:
+            self.applied_prefixes.pop(field, None)
+        self.template_list.blockSignals(True)
+        try:
+            self.template_list.setCurrentRow(index + 1)
+        finally:
+            self.template_list.blockSignals(False)
 
     def reset_field(self, field) -> None:
         self.applied_prefixes.pop(field, None)
+        if field is self.field_provider():
+            self.template_list.blockSignals(True)
+            try:
+                self.template_list.setCurrentRow(0)
+            finally:
+                self.template_list.blockSignals(False)

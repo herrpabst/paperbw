@@ -155,7 +155,10 @@ class RenameTab(QWidget):
         if not self.shortcut_is_active():
             return
         focus = QApplication.focusWidget()
-        if focus in (self.new_name_edit, self.template_controls.manage_button):
+        if focus in (
+            self.new_name_edit, self.template_controls.manage_button,
+            self.template_controls.template_list,
+        ):
             return
         self.skip_current()
 
