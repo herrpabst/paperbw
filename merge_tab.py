@@ -10,7 +10,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMessageBox, QDialog, QDialogButtonBox,
-    QPushButton, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from batch import is_valid_pdf
@@ -324,10 +324,12 @@ class MergeTab(QWidget):
     def get_rename_name(self, source: Path) -> tuple[str, bool]:
         dialog = QDialog(self)
         dialog.setWindowTitle("Datei umbenennen")
+        dialog.resize(560, 320)
         dialog_layout = QVBoxLayout(dialog)
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Neuer Dateiname (ohne Erweiterung):"))
-        name_edit = SelectAllLineEdit()
+        name_edit = QLineEdit()
+        name_edit.setMinimumWidth(360)
         name_edit.setText(source.stem)
         name_row.addWidget(name_edit, 1)
         dialog_layout.addLayout(name_row)
