@@ -283,7 +283,7 @@ class RenameTab(QWidget):
                 self,
                 "Unvollständige Dokumentengruppe",
                 "Für diesen Ordner gibt es eine unvollständige Dokumentengruppe. "
-                "Bitte öffne den Ordner im Reiter „Dateien zusammenfassen“, "
+                "Bitte öffne den Ordner im Reiter „Dateien bearbeiten“, "
                 "um sie fortzusetzen.",
             )
             return

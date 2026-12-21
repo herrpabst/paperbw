@@ -63,6 +63,7 @@ class MergeTabTests(unittest.TestCase):
             tab = self.make_tab(root)
             tab.open_folder(root)
             self.assertEqual([tab.file_list.item(i).text() for i in range(2)], ["a.pdf", "b.pdf"])
+            tab.delete_checkbox.setChecked(False)
             tab.file_list.item(1).setSelected(True)
             tab.file_list.item(0).setSelected(True)
             tab.file_list.setCurrentItem(tab.file_list.item(1), QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -81,7 +82,7 @@ class MergeTabTests(unittest.TestCase):
             self.assertEqual(tab.file_list.count(), 3)
             self.assertEqual(tab.file_list.selectedItems(), [])
             self.assertEqual(tab.name_edit.text(), "")
-            self.assertFalse(tab.delete_checkbox.isChecked())
+            self.assertTrue(tab.delete_checkbox.isChecked())
             tab.prepare_to_close()
 
     def test_optional_deletion_and_refresh(self):
@@ -99,7 +100,44 @@ class MergeTabTests(unittest.TestCase):
             self.assertTrue((root / "combined.pdf").exists())
             self.assertEqual(tab.file_list.count(), 1)
             self.assertEqual(tab.file_list.item(0).text(), "combined.pdf")
-            self.assertFalse(tab.delete_checkbox.isChecked())
+            self.assertTrue(tab.delete_checkbox.isChecked())
+            tab.prepare_to_close()
+
+    def test_file_action_button_activation_and_direct_rename_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (30, 40), "white").save(first)
+            Image.new("RGB", (30, 40), "white").save(second)
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+
+            self.assertFalse(tab.rename_button.isEnabled())
+            self.assertFalse(tab.delete_button.isEnabled())
+            tab.file_list.item(0).setSelected(True)
+            self.assertTrue(tab.rename_button.isEnabled())
+            self.assertTrue(tab.delete_button.isEnabled())
+            tab.file_list.item(1).setSelected(True)
+            self.assertFalse(tab.rename_button.isEnabled())
+            self.assertTrue(tab.delete_button.isEnabled())
+
+            tab.file_list.clearSelection()
+            tab.file_list.item(0).setSelected(True)
+            with patch("merge_tab.QInputDialog.getText", return_value=("z-renamed", True)):
+                tab.rename_selected()
+            self.assertTrue((root / "z-renamed.png").exists())
+            self.assertEqual(
+                [tab.file_list.item(i).text() for i in range(tab.file_list.count())],
+                ["b.png", "z-renamed.png"],
+            )
+
+            tab.file_list.clearSelection()
+            tab.file_list.item(0).setSelected(True)
+            tab.file_list.item(1).setSelected(True)
+            with patch("merge_tab.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+                tab.delete_selected()
+            self.assertEqual(tab.file_list.count(), 0)
             tab.prepare_to_close()
 
     def test_changed_source_is_not_deleted_and_is_reported(self):

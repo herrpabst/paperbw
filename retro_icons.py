@@ -65,6 +65,20 @@ def retro_icon(name: str) -> QIcon:
         rect(6, 9, 5, 1, "#808080")
         rect(6, 11, 4, 1, "#808080")
         polygon([(10, 10), (13, 10), (13, 8), (16, 12), (13, 16), (13, 14), (10, 14)], "#173c88")
+    elif name == "rename":
+        rect(2, 2, 11, 12, "#202020")
+        rect(3, 3, 9, 10, "#f3f0df")
+        rect(4, 5, 6, 1, "#808080")
+        rect(4, 8, 7, 1, "#808080")
+        polygon([(11, 9), (13, 7), (15, 9), (13, 11)], "#173c88")
+        rect(8, 11, 7, 2, "#173c88")
+    elif name == "delete":
+        rect(3, 4, 10, 11, "#202020")
+        rect(4, 5, 8, 9, "#d6d2c8")
+        rect(6, 2, 4, 3, "#202020")
+        rect(5, 7, 1, 6, "#a02c2c")
+        rect(8, 7, 1, 6, "#a02c2c")
+        rect(11, 7, 1, 6, "#a02c2c")
     else:
         painter.end()
         raise ValueError(f"Unbekanntes Retro-Icon: {name}")

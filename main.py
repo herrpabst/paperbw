@@ -178,9 +178,8 @@ class MainWindow(QMainWindow):
         processing_tab = QWidget()
         tabs.addTab(processing_tab, "Bildverarbeitung")
         self.rename_tab = RenameTab(store=self.progress_store)
-        tabs.addTab(self.rename_tab, "Dateien umbenennen")
         self.merge_tab = MergeTab(store=self.progress_store)
-        tabs.addTab(self.merge_tab, "Dateien zusammenfassen")
+        tabs.addTab(self.merge_tab, "Dateien bearbeiten")
         self.rename_tab.template_controls.templates_changed.connect(
             self.merge_tab.template_controls.refresh
         )

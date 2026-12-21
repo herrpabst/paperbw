@@ -9,7 +9,7 @@ from PySide6.QtCore import QItemSelectionModel, QThread, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QWidget,
 )
 
 from batch import is_valid_pdf
@@ -17,6 +17,7 @@ from document_group import GroupCancelled, build_document
 from file_helpers import SelectAllLineEdit, list_supported_files, validate_new_name
 from file_preview import FilePreview
 from folder_selector import FolderSelector
+from original_files import find_original, rename_with_original
 from progress_store import ProgressStore
 from retro_icons import retro_icon
 from template_controls import TemplateControls
@@ -113,8 +114,21 @@ class MergeTab(QWidget):
         self.file_list = QListWidget()
         self.file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.file_list.currentItemChanged.connect(self.preview_current)
+        self.file_list.itemSelectionChanged.connect(self.update_file_action_buttons)
         list_layout.addWidget(self.file_list)
         list_layout.addWidget(QLabel("Mehrfachauswahl mit Strg oder Umschalt."))
+        file_buttons = QHBoxLayout()
+        self.rename_button = QPushButton("Umbenennen")
+        self.rename_button.setIcon(retro_icon("rename"))
+        self.rename_button.clicked.connect(self.rename_selected)
+        self.rename_button.setEnabled(False)
+        file_buttons.addWidget(self.rename_button)
+        self.delete_button = QPushButton("Löschen")
+        self.delete_button.setIcon(retro_icon("delete"))
+        self.delete_button.clicked.connect(self.delete_selected)
+        self.delete_button.setEnabled(False)
+        file_buttons.addWidget(self.delete_button)
+        list_layout.addLayout(file_buttons)
         content.addWidget(list_group, 1)
         preview_group = QGroupBox("Dateivorschau")
         preview_layout = QVBoxLayout(preview_group)
@@ -124,19 +138,24 @@ class MergeTab(QWidget):
         content.addWidget(preview_group, 2)
         layout.addLayout(content, 1)
 
+        merge_group = QGroupBox("Dateien zusammenführen")
+        merge_layout = QVBoxLayout(merge_group)
+        merge_layout.setSpacing(6)
         name_row = QHBoxLayout()
-        name_row.addWidget(QLabel("Neuer Dateiname (ohne Erweiterung):"))
+        name_row.addWidget(QLabel("Name der neuen Datei (ohne Erweiterung):"))
         self.name_edit = SelectAllLineEdit()
         name_row.addWidget(self.name_edit, 1)
-        layout.addLayout(name_row)
+        merge_layout.addLayout(name_row)
         self.template_controls = TemplateControls(store, lambda: self.name_edit)
-        layout.addWidget(self.template_controls)
+        merge_layout.addWidget(self.template_controls)
         self.delete_checkbox = QCheckBox("Ursprüngliche Dateien löschen")
-        layout.addWidget(self.delete_checkbox)
-        self.save_button = QPushButton("Speichern")
+        self.delete_checkbox.setChecked(True)
+        merge_layout.addWidget(self.delete_checkbox)
+        self.save_button = QPushButton("Dateien zusammenführen")
         self.save_button.setIcon(retro_icon("merge"))
         self.save_button.clicked.connect(self.save)
-        layout.addWidget(self.save_button)
+        merge_layout.addWidget(self.save_button)
+        layout.addWidget(merge_group)
         self.status = QLabel("Bitte einen Quellordner auswählen.")
         layout.addWidget(self.status)
         self.shortcuts = []
@@ -160,7 +179,7 @@ class MergeTab(QWidget):
         self.unresolved_legacy_group = None
         self.name_edit.clear()
         self.template_controls.reset_field(self.name_edit)
-        self.delete_checkbox.setChecked(False)
+        self.delete_checkbox.setChecked(True)
         self.populate(paths)
         pending = (run or {}).get("state", {}).get("pending_group")
         if pending and pending.get("members"):
@@ -224,6 +243,87 @@ class MergeTab(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, str(path))
             self.file_list.addItem(item)
         self.status.setText(f"{len(paths)} unterstützte Dateien gefunden.")
+        self.update_file_action_buttons()
+
+    def update_file_action_buttons(self) -> None:
+        selected_count = len(self.file_list.selectedItems())
+        self.rename_button.setEnabled(selected_count == 1)
+        self.delete_button.setEnabled(selected_count >= 1)
+
+    def delete_selected(self) -> None:
+        if self.folder is None:
+            return
+        selected = [
+            Path(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.file_list.selectedItems()
+        ]
+        if not selected:
+            return
+        if QMessageBox.question(
+            self,
+            "Dateien löschen",
+            f"{len(selected)} ausgewählte Datei{'en' if len(selected) != 1 else ''} endgültig löschen?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        deleted = 0
+        failures = []
+        for path in selected:
+            try:
+                path.unlink()
+                deleted += 1
+            except OSError as error:
+                failures.append(f"{path.name}: {error}")
+        try:
+            self.populate(list_supported_files(self.folder))
+        except (OSError, ValueError) as error:
+            failures.append(str(error))
+        if failures:
+            QMessageBox.warning(
+                self,
+                "Löschen teilweise fehlgeschlagen",
+                "\n".join(failures),
+            )
+        else:
+            self.status.setText(f"{deleted} Datei{'en' if deleted != 1 else ''} gelöscht.")
+
+    def rename_selected(self) -> None:
+        selected = self.file_list.selectedItems()
+        if len(selected) != 1:
+            return
+        source = Path(selected[0].data(Qt.ItemDataRole.UserRole))
+        new_name, accepted = QInputDialog.getText(
+            self,
+            "Datei umbenennen",
+            "Neuer Dateiname (ohne Erweiterung):",
+            text=source.stem,
+        )
+        if not accepted:
+            return
+        try:
+            name = validate_new_name(new_name)
+        except ValueError as error:
+            QMessageBox.warning(self, "Ungültiger Dateiname", str(error))
+            return
+        target = source.with_name(f"{name}{source.suffix}")
+        if target.exists() and target != source:
+            QMessageBox.warning(
+                self,
+                "Dateiname bereits vorhanden",
+                f"Die Datei „{target.name}“ existiert bereits. Es wurde nichts überschrieben.",
+            )
+            return
+        try:
+            original = find_original(source)
+            original_target = (
+                original.with_name(f"{name}{original.suffix}")
+                if original is not None
+                else None
+            )
+            rename_with_original(source, target, original, original_target)
+            self.populate(list_supported_files(source.parent))
+            self.status.setText(f"Datei umbenannt: {target.name}")
+        except (OSError, ValueError, FileExistsError) as error:
+            QMessageBox.warning(self, "Datei konnte nicht umbenannt werden", str(error))
 
     def preview_current(self, current, previous) -> None:
         if current is None:
@@ -282,9 +382,11 @@ class MergeTab(QWidget):
     def set_editing_enabled(self, enabled: bool) -> None:
         for widget in (
             self.folder_selector, self.file_list, self.name_edit, self.template_controls,
-            self.delete_checkbox, self.save_button,
+            self.delete_checkbox, self.save_button, self.rename_button, self.delete_button,
         ):
             widget.setEnabled(enabled)
+        if enabled:
+            self.update_file_action_buttons()
 
     def finish_save(self) -> None:
         worker = self.worker
@@ -317,7 +419,7 @@ class MergeTab(QWidget):
         self.legacy_group = None
         self.name_edit.clear()
         self.template_controls.reset_field(self.name_edit)
-        self.delete_checkbox.setChecked(False)
+        self.delete_checkbox.setChecked(True)
         try:
             self.populate(list_supported_files(worker.destination.parent))
         except (OSError, ValueError) as exception:
