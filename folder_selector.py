@@ -73,7 +73,7 @@ class FolderSelector(QWidget):
         row.addWidget(self.path_edit, 1)
         self.open_button: QPushButton | None = None
         if reopen:
-            open_button = QPushButton("Öffnen")
+            open_button = QPushButton("Aktualisieren")
             self.open_button = open_button
             open_button.setEnabled(bool(self.path_edit.text().strip()))
             open_button.clicked.connect(

@@ -10,7 +10,8 @@ from unittest.mock import patch
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from pypdf import PdfReader, PdfWriter
 
@@ -53,6 +54,15 @@ class MergeTabTests(unittest.TestCase):
         for index in range(tab.file_list.count()):
             item = tab.file_list.item(index)
             item.setSelected(item.text() in names)
+
+    def test_merge_filename_click_does_not_select_all_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tab = self.make_tab(Path(directory))
+            tab.show()
+            tab.name_edit.setText("Rechnung 2026")
+            tab.name_edit.setFocus()
+            QTest.mouseClick(tab.name_edit, Qt.MouseButton.LeftButton)
+            self.assertFalse(tab.name_edit.hasSelectedText())
 
     def test_merge_uses_list_order_keeps_sources_and_reloads(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -139,6 +149,44 @@ class MergeTabTests(unittest.TestCase):
                 tab.delete_selected()
             self.assertEqual(tab.file_list.count(), 0)
             tab.prepare_to_close()
+
+    def test_rename_pdf_does_not_change_or_check_originals_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            self.make_pdf(source, 100)
+            originals = root / "Originale"
+            originals.mkdir()
+            photo = originals / "scan.png"
+            conflict = originals / "new.jpg"
+            photo.write_bytes(b"original")
+            conflict.write_bytes(b"other")
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+            self.select(tab, source.name)
+            with patch.object(tab, "get_rename_name", return_value=("new", True)), patch(
+                "merge_tab.QMessageBox.warning"
+            ) as warning:
+                tab.rename_selected()
+            warning.assert_not_called()
+            self.assertTrue((root / "new.pdf").is_file())
+            self.assertEqual(photo.read_bytes(), b"original")
+            self.assertEqual(conflict.read_bytes(), b"other")
+            self.assertFalse((originals / "new.png").exists())
+
+    def test_refresh_button_reloads_file_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_pdf(root / "b.pdf", 100)
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+            self.make_pdf(root / "a.pdf", 100)
+            self.assertEqual(tab.folder_selector.open_button.text(), "Aktualisieren")
+            tab.folder_selector.open_button.click()
+            self.assertEqual(
+                [tab.file_list.item(i).text() for i in range(tab.file_list.count())],
+                ["a.pdf", "b.pdf"],
+            )
 
     def test_changed_source_is_not_deleted_and_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:

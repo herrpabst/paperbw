@@ -160,9 +160,8 @@ class ProcessingTests(unittest.TestCase):
             result = process_batch(images, target, 160, Event(), lambda *args: progress.append(args))
             self.assertEqual((result.succeeded, result.failed, result.cancelled), (1, 1, False))
             self.assertEqual(len(progress), 2)
-            self.assertEqual({path.name for path in target.iterdir()}, {"one.pdf", "Originale"})
-            self.assertEqual((target / "Originale" / "one.png").read_bytes(),
-                             (source / "one.png").read_bytes())
+            self.assertEqual({path.name for path in target.iterdir()}, {"one.pdf"})
+            self.assertTrue((source / "one.png").is_file())
 
     def test_supported_formats_and_pdf_page_orientation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -200,10 +199,9 @@ class ProcessingTests(unittest.TestCase):
 
             result = process_batch(validate_folders(source, target), target, 160, cancelled, on_progress)
             self.assertEqual((result.succeeded, result.failed, result.cancelled), (1, 0, True))
-            self.assertEqual({p.name for p in target.iterdir()}, {"a.pdf", "Originale"})
-            self.assertEqual([p.name for p in (target / "Originale").iterdir()], ["a.png"])
+            self.assertEqual({p.name for p in target.iterdir()}, {"a.pdf"})
 
-    def test_existing_different_original_is_not_overwritten(self):
+    def test_existing_original_folder_is_left_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "in"
@@ -219,43 +217,9 @@ class ProcessingTests(unittest.TestCase):
 
             result = process_batch([image], target, 160, Event(), lambda *_: None)
 
-            self.assertEqual((result.succeeded, result.failed), (0, 1))
-            self.assertIn("nicht überschrieben", result.errors[0])
+            self.assertEqual((result.succeeded, result.failed), (1, 0))
             self.assertEqual(existing.read_bytes(), b"keep this copy")
-            self.assertFalse((target / "scan.pdf").exists())
-
-    def test_existing_original_with_another_extension_blocks_ambiguous_pair(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "in"
-            target = root / "out"
-            source.mkdir()
-            target.mkdir()
-            image = source / "scan.jpg"
-            Image.new("RGB", (40, 60), "white").save(image)
-            originals = target / "Originale"
-            originals.mkdir()
-            existing = originals / "scan.png"
-            existing.write_bytes(b"keep this copy")
-            result = process_batch([image], target, 160, Event(), lambda *_: None)
-            self.assertEqual((result.succeeded, result.failed), (0, 1))
-            self.assertEqual(existing.read_bytes(), b"keep this copy")
-            self.assertFalse((originals / "scan.jpg").exists())
-            self.assertFalse((target / "scan.pdf").exists())
-
-    def test_source_in_originals_folder_is_not_treated_as_an_independent_copy(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            originals = root / "Originale"
-            originals.mkdir()
-            image = originals / "scan.png"
-            Image.new("RGB", (40, 60), "white").save(image)
-            before = image.read_bytes()
-            result = process_batch([image], root, 160, Event(), lambda *_: None)
-            self.assertEqual((result.succeeded, result.failed), (0, 1))
-            self.assertIn("unabhängige Kopie", result.errors[0])
-            self.assertEqual(image.read_bytes(), before)
-            self.assertFalse((root / "scan.pdf").exists())
+            self.assertTrue((target / "scan.pdf").exists())
 
     def test_resume_skips_only_a_successful_pdf_for_an_unchanged_source(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -281,14 +245,7 @@ class ProcessingTests(unittest.TestCase):
 
             self.assertEqual((resumed.succeeded, resumed.resumed, resumed.failed), (0, 1, 0))
             self.assertEqual((target / "scan.pdf").read_bytes(), original_pdf)
-            original_copy = target / "Originale" / image.name
-            original_copy.unlink()
-            with patch("batch.load_image", side_effect=AssertionError("should resume")):
-                resumed = process_batch(
-                    images, target, 160, Event(), lambda *_: None, store, source, True
-                )
-            self.assertEqual(resumed.resumed, 1)
-            self.assertEqual(original_copy.read_bytes(), image.read_bytes())
+            self.assertFalse((target / "Originale").exists())
 
     def test_existing_pdf_without_recorded_success_is_not_treated_as_complete(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -347,13 +304,6 @@ class ProcessingTests(unittest.TestCase):
                 image,
                 ns=(previous.st_atime_ns, previous.st_mtime_ns + 2_000_000_000),
             )
-            blocked = process_batch(
-                [image], target, 160, Event(), lambda *_: None, store, source, True
-            )
-            self.assertEqual((blocked.succeeded, blocked.failed), (0, 1))
-            self.assertEqual((target / "scan.pdf").read_bytes(), old_output)
-            original_copy = target / "Originale" / "scan.png"
-            original_copy.rename(original_copy.with_name("archived.png"))
             reprocessed = process_batch(
                 [image], target, 160, Event(), lambda *_: None, store, source, True
             )

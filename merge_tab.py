@@ -15,10 +15,11 @@ from PySide6.QtWidgets import (
 
 from batch import is_valid_pdf
 from document_group import GroupCancelled, build_document
-from file_helpers import SelectAllLineEdit, list_supported_files, validate_new_name
+from file_helpers import (
+    list_supported_files, rename_without_overwrite, validate_new_name,
+)
 from file_preview import FilePreview
 from folder_selector import FolderSelector
-from original_files import find_original, rename_with_original
 from progress_store import ProgressStore
 from retro_icons import retro_icon
 from template_controls import TemplateControls
@@ -144,7 +145,7 @@ class MergeTab(QWidget):
         merge_layout.setSpacing(6)
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Name der neuen Datei (ohne Erweiterung):"))
-        self.name_edit = SelectAllLineEdit()
+        self.name_edit = QLineEdit()
         name_row.addWidget(self.name_edit, 1)
         merge_layout.addLayout(name_row)
         self.template_controls = TemplateControls(store, lambda: self.name_edit)
@@ -309,13 +310,7 @@ class MergeTab(QWidget):
             )
             return
         try:
-            original = find_original(source)
-            original_target = (
-                original.with_name(f"{name}{original.suffix}")
-                if original is not None
-                else None
-            )
-            rename_with_original(source, target, original, original_target)
+            rename_without_overwrite(source, target)
             self.populate(list_supported_files(source.parent))
             self.status.setText(f"Datei umbenannt: {target.name}")
         except (OSError, ValueError, FileExistsError) as error:

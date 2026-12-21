@@ -1,5 +1,6 @@
 """Shared file-list and filename helpers."""
 
+import os
 import re
 from pathlib import Path
 
@@ -48,3 +49,19 @@ def validate_new_name(name: str) -> str:
     if name.split(".", 1)[0].upper() in RESERVED_NAMES:
         raise ValueError("Dieser Dateiname ist unter Windows nicht zulässig.")
     return name
+
+
+def rename_without_overwrite(source: Path, target: Path) -> None:
+    """Rename in one directory, never replacing an unrelated file."""
+    for existing in target.parent.iterdir():
+        if existing.name.casefold() == target.name.casefold() and existing != source:
+            raise FileExistsError(f"„{target.name}“ existiert bereits.")
+    if os.name == "nt" or os.path.normcase(str(source)) == os.path.normcase(str(target)):
+        os.rename(source, target)
+    else:
+        os.link(source, target)
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink()
+            raise

@@ -11,7 +11,6 @@ from PIL import UnidentifiedImageError
 from pypdf import PdfReader
 
 from image_processing import SUPPORTED_EXTENSIONS, load_image, process_image
-from original_files import copy_original
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -167,7 +166,6 @@ def process_batch(
             continue
         try:
             if completed:
-                copy_original(path, destination, cancelled)
                 resumed += 1
                 continue
             rgb = load_image(path)
@@ -181,7 +179,6 @@ def process_batch(
                 break
             processed = process_image(rgb, threshold, levels=levels, deskew=deskew)
             del rgb
-            copy_original(path, destination, cancelled)
             current_stat = path.stat()
             if (
                 source_stat.st_size != current_stat.st_size
