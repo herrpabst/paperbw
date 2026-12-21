@@ -124,7 +124,7 @@ class MergeTabTests(unittest.TestCase):
 
             tab.file_list.clearSelection()
             tab.file_list.item(0).setSelected(True)
-            with patch("merge_tab.QInputDialog.getText", return_value=("z-renamed", True)):
+            with patch.object(tab, "get_rename_name", return_value=("z-renamed", True)):
                 tab.rename_selected()
             self.assertTrue((root / "z-renamed.png").exists())
             self.assertEqual(

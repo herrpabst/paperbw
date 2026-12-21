@@ -199,7 +199,11 @@ def process_image(
         raise ValueError("Die Anzahl der Graustufen muss zwischen 2 und 256 liegen.")
 
     if deskew:
-        rgb = deskew_image(rgb)
+        try:
+            rgb = deskew_image(rgb)
+        except Exception:
+            # Deskewing is optional: retain the loaded original if detection or rotation fails.
+            pass
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     height, width = gray.shape
     scale = min(1.0, 1000.0 / max(height, width))

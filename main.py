@@ -196,10 +196,13 @@ class MainWindow(QMainWindow):
         list_group = QGroupBox("Bilder im Quellordner")
         list_layout = QVBoxLayout(list_group)
         self.image_list = QListWidget()
-        self.image_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.image_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.image_list.currentItemChanged.connect(self.preview_current)
-        self.image_list.itemSelectionChanged.connect(self.ensure_image_selection)
+        self.image_list.itemSelectionChanged.connect(self.selection_changed)
         list_layout.addWidget(self.image_list)
+        self.select_all_button = QPushButton("Alle auswählen")
+        self.select_all_button.clicked.connect(self.toggle_select_all)
+        list_layout.addWidget(self.select_all_button)
         content.addWidget(list_group, 1)
 
         preview_group = QGroupBox("Ergebnisvorschau")
@@ -247,7 +250,7 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         layout.addWidget(self.progress)
-        self.start_button = QPushButton("ALLE BILDER IN PDFS UMWANDELN")
+        self.start_button = QPushButton("AUSGEWÄHLTE BILDER IN PDFS UMWANDELN")
         self.start_button.setIcon(retro_icon("scanner"))
         self.start_button.setMinimumHeight(44)
         self.start_button.clicked.connect(self.start_batch)
@@ -331,10 +334,19 @@ class MainWindow(QMainWindow):
             self.image_list.setCurrentRow(row)
         self.update_start_enabled()
 
-    def ensure_image_selection(self) -> None:
-        if self.image_list.count() and not self.image_list.selectedItems():
-            current = self.image_list.currentItem() or self.image_list.item(0)
-            current.setSelected(True)
+    def selection_changed(self) -> None:
+        count = len(self.image_list.selectedItems())
+        total = self.image_list.count()
+        self.select_all_button.setText(
+            "Alle abwählen" if total and count == total else "Alle auswählen"
+        )
+        self.update_start_enabled()
+
+    def toggle_select_all(self) -> None:
+        if len(self.image_list.selectedItems()) == self.image_list.count():
+            self.image_list.clearSelection()
+        else:
+            self.image_list.selectAll()
 
     def preview_current(self, current: QListWidgetItem | None, previous: QListWidgetItem | None) -> None:
         if current is None:
@@ -349,6 +361,7 @@ class MainWindow(QMainWindow):
     def update_start_enabled(self) -> None:
         self.start_button.setEnabled(
             self.worker is None and self.preview_path is not None
+            and bool(self.image_list.selectedItems())
             and not self.source_timer.isActive() and not self.preview_busy and not self.preview_dirty
         )
 
@@ -451,6 +464,13 @@ class MainWindow(QMainWindow):
             Path(self.image_list.item(index).data(Qt.ItemDataRole.UserRole))
             for index in range(self.image_list.count())
         ]
+        selected = [
+            Path(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.image_list.selectedItems()
+        ]
+        if not selected:
+            QMessageBox.warning(self, "Keine Dateien ausgewählt", "Bitte mindestens ein Bild auswählen.")
+            return
         try:
             images = list_source_images(source)
         except (ValueError, OSError) as error:
@@ -459,8 +479,17 @@ class MainWindow(QMainWindow):
             return
         if not self.source_list_matches(images, listed):
             return
+        stale_selected = [path for path in selected if path not in images]
+        if stale_selected:
+            self.refresh_source_images()
+            QMessageBox.information(
+                self, "Quellordner aktualisiert",
+                "Die ausgewählten Dateien wurden geändert. "
+                "Die Liste wurde aktualisiert; bitte die Auswahl erneut prüfen.",
+            )
+            return
         try:
-            images = validate_folders(source, destination, allow_existing=True)
+            images = validate_folders(source, destination, allow_existing=True, images=selected)
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
             return
@@ -534,7 +563,7 @@ class MainWindow(QMainWindow):
 
         try:
             images = validate_folders(
-                source, destination, allow_existing=resume
+                source, destination, allow_existing=resume, images=selected
             )
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))

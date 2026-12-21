@@ -9,7 +9,8 @@ from PySide6.QtCore import QItemSelectionModel, QThread, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QDialog, QDialogButtonBox,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
 from batch import is_valid_pdf
@@ -291,16 +292,11 @@ class MergeTab(QWidget):
         if len(selected) != 1:
             return
         source = Path(selected[0].data(Qt.ItemDataRole.UserRole))
-        new_name, accepted = QInputDialog.getText(
-            self,
-            "Datei umbenennen",
-            "Neuer Dateiname (ohne Erweiterung):",
-            text=source.stem,
-        )
+        name, accepted = self.get_rename_name(source)
         if not accepted:
             return
         try:
-            name = validate_new_name(new_name)
+            name = validate_new_name(name)
         except ValueError as error:
             QMessageBox.warning(self, "Ungültiger Dateiname", str(error))
             return
@@ -324,6 +320,28 @@ class MergeTab(QWidget):
             self.status.setText(f"Datei umbenannt: {target.name}")
         except (OSError, ValueError, FileExistsError) as error:
             QMessageBox.warning(self, "Datei konnte nicht umbenannt werden", str(error))
+
+    def get_rename_name(self, source: Path) -> tuple[str, bool]:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Datei umbenennen")
+        dialog_layout = QVBoxLayout(dialog)
+        name_row = QHBoxLayout()
+        name_row.addWidget(QLabel("Neuer Dateiname (ohne Erweiterung):"))
+        name_edit = SelectAllLineEdit()
+        name_edit.setText(source.stem)
+        name_row.addWidget(name_edit, 1)
+        dialog_layout.addLayout(name_row)
+        templates = TemplateControls(self.store, lambda: name_edit)
+        dialog_layout.addWidget(templates)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        dialog_layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return "", False
+        return name_edit.text(), True
 
     def preview_current(self, current, previous) -> None:
         if current is None:

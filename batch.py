@@ -40,7 +40,8 @@ def list_source_images(source: Path) -> list[Path]:
 
 
 def validate_folders(
-    source: Path, destination: Path, allow_existing: bool = False
+    source: Path, destination: Path, allow_existing: bool = False,
+    images: list[Path] | None = None,
 ) -> list[Path]:
     if not source.is_dir():
         raise ValueError("Der Quellordner ist ungültig oder nicht erreichbar.")
@@ -49,13 +50,13 @@ def validate_folders(
     if os.path.samefile(source, destination):
         raise ValueError("Quellordner und Zielordner müssen unterschiedlich sein.")
 
-    images = list_source_images(source)
-    if not images:
+    selected_images = list_source_images(source) if images is None else list(images)
+    if not selected_images:
         raise ValueError("Im Quellordner wurden keine unterstützten Bilder gefunden.")
 
     existing = {path.name.casefold() for path in destination.iterdir()}
     planned: set[str] = set()
-    for path in images:
+    for path in selected_images:
         output_name = f"{path.stem}.pdf"
         key = output_name.casefold()
         if (key in existing and not allow_existing) or key in planned:
@@ -64,7 +65,7 @@ def validate_folders(
                 "oder würde mehrfach erzeugt. Es wurde nichts überschrieben."
             )
         planned.add(key)
-    return images
+    return selected_images
 
 
 def is_valid_pdf(path: Path) -> bool:

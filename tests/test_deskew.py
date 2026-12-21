@@ -1,10 +1,11 @@
 import math
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from image_processing import deskew_image, to_black_and_white
+from image_processing import deskew_image, process_image, to_black_and_white
 
 
 def document(kind):
@@ -39,6 +40,13 @@ def marker_angle(image):
 
 
 class DeskewTests(unittest.TestCase):
+    def test_deskew_failure_falls_back_to_original_image(self):
+        image = document("text")
+        with patch("image_processing.deskew_image", side_effect=RuntimeError("deskew failed")):
+            result = process_image(image, 160, levels=2, deskew=True)
+        self.assertEqual(result.shape, image.shape[:2])
+        self.assertEqual(result.dtype, np.uint8)
+
     def test_corrects_text_and_page_edges_without_cropping(self):
         for kind in ("text", "page", "both"):
             for angle in (2, 4, -4, 8, -8):
