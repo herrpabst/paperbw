@@ -81,9 +81,14 @@ class GuiTests(unittest.TestCase):
             for button in (
                 window.start_button,
                 window.rename_tab.save_button, window.merge_tab.save_button,
+                window.select_all_button, window.merge_tab.folder_selector.open_button,
             ):
                 self.assertFalse(button.icon().isNull())
                 self.assertFalse(button.icon().pixmap(32, 32).isNull())
+            self.assertNotEqual(
+                window.select_all_button.icon().cacheKey(),
+                window.merge_tab.folder_selector.open_button.icon().cacheKey(),
+            )
             window.close()
 
     def test_folder_locations_are_independent_after_restart(self):

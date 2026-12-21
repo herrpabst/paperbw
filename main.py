@@ -206,6 +206,7 @@ class MainWindow(QMainWindow):
         self.image_list.itemSelectionChanged.connect(self.selection_changed)
         list_layout.addWidget(self.image_list)
         self.select_all_button = QPushButton("Alle auswählen")
+        self.select_all_button.setIcon(retro_icon("select_all"))
         self.select_all_button.clicked.connect(self.toggle_select_all)
         list_layout.addWidget(self.select_all_button)
         content.addWidget(list_group, 1)

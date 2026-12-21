@@ -79,6 +79,28 @@ def retro_icon(name: str) -> QIcon:
         rect(5, 7, 1, 6, "#a02c2c")
         rect(8, 7, 1, 6, "#a02c2c")
         rect(11, 7, 1, 6, "#a02c2c")
+    elif name == "refresh":
+        rect(4, 1, 7, 1, "#202020")
+        rect(2, 2, 10, 2, "#202020")
+        rect(2, 4, 3, 2, "#202020")
+        polygon([(9, 3), (15, 3), (12, 7)], "#202020")
+        rect(4, 2, 7, 1, "#52a44c")
+        rect(3, 3, 2, 2, "#52a44c")
+        polygon([(10, 4), (14, 4), (12, 6)], "#52a44c")
+        rect(5, 14, 7, 1, "#202020")
+        rect(4, 12, 10, 2, "#202020")
+        rect(11, 10, 3, 2, "#202020")
+        polygon([(1, 12), (7, 12), (4, 8)], "#202020")
+        rect(5, 13, 7, 1, "#52a44c")
+        rect(11, 11, 2, 2, "#52a44c")
+        polygon([(2, 11), (6, 11), (4, 9)], "#52a44c")
+    elif name == "select_all":
+        rect(1, 1, 14, 14, "#202020")
+        rect(2, 2, 12, 12, "#ffffff")
+        for y in (3, 7, 11):
+            rect(3, y, 10, 3, "#173c88")
+            rect(4, y + 1, 2, 1, "#ffffff")
+            rect(7, y + 1, 5, 1, "#d0dfff")
     else:
         painter.end()
         raise ValueError(f"Unbekanntes Retro-Icon: {name}")
