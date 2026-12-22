@@ -4,4 +4,5 @@ numpy>=1.26,<3
 Pillow>=10.3,<13
 pypdfium2>=4,<6
 pypdf>=5,<7
+pytesseract>=0.3.10,<0.4
 PyInstaller>=6.8,<7

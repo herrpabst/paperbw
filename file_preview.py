@@ -5,8 +5,10 @@ import math
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtCore import (
+    QObject, QPointF, QRunnable, QRectF, QSize, QThreadPool, QTimer, Qt, Signal,
+)
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
 from preview_canvas import PreviewCanvas
 
@@ -162,3 +164,223 @@ class FilePreview(PreviewCanvas):
     def shutdown(self) -> None:
         self.clear_preview("Keine Vorschau")
         self.pool.waitForDone()
+
+
+class OCRTextSignals(QObject):
+    finished = Signal(int, float, float, object, str)
+
+
+def rotate_text_box(
+    box: tuple[float, float, float, float],
+    page_width: float,
+    page_height: float,
+    rotation: int,
+) -> tuple[float, float, float, float]:
+    left, bottom, right, top = box
+    if rotation == 90:
+        return bottom, page_width - right, top, page_width - left
+    if rotation == 180:
+        return (
+            page_width - right, page_height - top,
+            page_width - left, page_height - bottom,
+        )
+    if rotation == 270:
+        return page_height - top, left, page_height - bottom, right
+    return box
+
+
+class OCRTextTask(QRunnable):
+    def __init__(self, path: Path, generation: int):
+        super().__init__()
+        self.path = path
+        self.generation = generation
+        self.signals = OCRTextSignals()
+
+    def run(self) -> None:
+        try:
+            document = pdfium.PdfDocument(str(self.path))
+            try:
+                if len(document) < 1:
+                    raise ValueError(f"Das PDF enthält keine Seiten: {self.path.name}")
+                page = document[0]
+                try:
+                    width, height = page.get_size()
+                    rotation = page.get_rotation()
+                    page_width, page_height = (
+                        (height, width) if rotation in (90, 270) else (width, height)
+                    )
+                    text_page = page.get_textpage()
+                    try:
+                        glyphs = []
+                        for index in range(text_page.count_chars()):
+                            text = text_page.get_text_range(index, 1)
+                            if not text:
+                                continue
+                            box = rotate_text_box(
+                                text_page.get_charbox(index),
+                                page_width, page_height, rotation,
+                            )
+                            glyphs.append((text, box))
+                    finally:
+                        text_page.close()
+                finally:
+                    page.close()
+            finally:
+                document.close()
+            error = ""
+        except Exception as exception:
+            logger.exception("Could not read the PDF text layer from %s", self.path)
+            width = height = 0.0
+            glyphs = []
+            error = str(exception)
+        self.signals.finished.emit(self.generation, width, height, glyphs, error)
+
+
+class OCRSelectableFilePreview(FilePreview):
+    text_layer_ready = Signal(bool, str)
+    text_selected = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.text_pool = QThreadPool(self)
+        self.text_pool.setMaxThreadCount(1)
+        self.text_generation = 0
+        self.text_task: OCRTextTask | None = None
+        self.text_layer_checked = False
+        self.page_width = 0.0
+        self.page_height = 0.0
+        self.glyphs: list[tuple[str, tuple[float, float, float, float]]] = []
+        self.selection_anchor: int | None = None
+        self.selection_end: int | None = None
+        self.selecting = False
+        self.setMouseTracking(True)
+
+    @property
+    def has_text_layer(self) -> bool:
+        return any(text.strip() for text, _ in self.glyphs)
+
+    def show_file(self, path: Path) -> None:
+        super().show_file(path)
+        self.text_generation += 1
+        self._clear_text_layer()
+        self.text_layer_checked = False
+        if path.suffix.lower() != ".pdf":
+            self.text_layer_checked = True
+            self.text_layer_ready.emit(False, "")
+            return
+        task = OCRTextTask(path, self.text_generation)
+        task.signals.finished.connect(self._text_loaded)
+        self.text_task = task
+        self.text_pool.start(task)
+
+    def clear_preview(self, message: str) -> None:
+        self.text_generation += 1
+        self._clear_text_layer()
+        self.text_layer_checked = False
+        super().clear_preview(message)
+        self.text_layer_ready.emit(False, "")
+
+    def _clear_text_layer(self) -> None:
+        self.page_width = 0.0
+        self.page_height = 0.0
+        self.glyphs = []
+        self.selection_anchor = None
+        self.selection_end = None
+        self.selecting = False
+        self.update()
+
+    def _text_loaded(
+        self, generation: int, width: float, height: float,
+        glyphs: list, error: str,
+    ) -> None:
+        if generation != self.text_generation:
+            return
+        self.text_task = None
+        self.text_layer_checked = True
+        self.page_width = width
+        self.page_height = height
+        self.glyphs = glyphs
+        self.text_layer_ready.emit(self.has_text_layer, error)
+        self.update()
+
+    def character_rectangles(self) -> list[QRectF]:
+        image_rect = self.image_rect()
+        if (
+            image_rect.isEmpty() or self.page_width <= 0 or self.page_height <= 0
+        ):
+            return []
+        rectangles = []
+        for _, (left, bottom, right, top) in self.glyphs:
+            rectangles.append(QRectF(
+                image_rect.left() + left / self.page_width * image_rect.width(),
+                image_rect.top()
+                + (self.page_height - top) / self.page_height * image_rect.height(),
+                (right - left) / self.page_width * image_rect.width(),
+                (top - bottom) / self.page_height * image_rect.height(),
+            ))
+        return rectangles
+
+    def _character_at(self, position: QPointF) -> int | None:
+        for index, rect in enumerate(self.character_rectangles()):
+            if rect.adjusted(-1.5, -1.5, 1.5, 1.5).contains(position):
+                return index
+        return None
+
+    def selected_text(self) -> str:
+        if self.selection_anchor is None or self.selection_end is None:
+            return ""
+        first, last = sorted((self.selection_anchor, self.selection_end))
+        return "".join(text for text, _ in self.glyphs[first:last + 1])
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.selection_anchor is None or self.selection_end is None:
+            return
+        first, last = sorted((self.selection_anchor, self.selection_end))
+        painter = QPainter(self)
+        painter.setClipRect(self.contentsRect())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(40, 100, 210, 115))
+        for rect in self.character_rectangles()[first:last + 1]:
+            painter.drawRect(rect)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.has_text_layer:
+            index = self._character_at(event.position())
+            if index is not None:
+                self.selection_anchor = index
+                self.selection_end = index
+                self.selecting = True
+                self.update()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.selecting:
+            index = self._character_at(event.position())
+            if index is not None:
+                self.selection_end = index
+                self.update()
+            event.accept()
+            return
+        if self.has_text_layer and self._character_at(event.position()) is not None:
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+        elif self.drag_position is None:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.selecting:
+            self.selecting = False
+            selected = self.selected_text()
+            if selected:
+                self.text_selected.emit(selected)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def shutdown(self) -> None:
+        self.clear_preview("Keine Vorschau")
+        self.text_pool.waitForDone()
+        super().shutdown()

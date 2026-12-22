@@ -12,12 +12,14 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PIL import Image
 from PySide6.QtCore import QItemSelectionModel, QTimer, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QMessageBox
 from pypdf import PdfReader, PdfWriter
 
 from document_group import build_document
 from main import MainWindow
-from merge_tab import MergeTab
+from file_preview import OCRSelectableFilePreview
+from merge_tab import MergeTab, RENAME_NO_TEXT_HINT, RENAME_TEXT_HINT, snake_case
+from ocr import OCR_COMPLETED
 from progress_store import ProgressStore
 from rename_tab import RenameTab
 from template_controls import TemplateControls, TemplateManagerDialog
@@ -41,6 +43,30 @@ class MergeTabTests(unittest.TestCase):
     def make_pdf(path, width):
         writer = PdfWriter()
         writer.add_blank_page(width=width, height=200)
+        with path.open("wb") as stream:
+            writer.write(stream)
+
+    @staticmethod
+    def make_searchable_pdf(path, text):
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=500, height=120)
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({
+                NameObject("/F1"): writer._add_object(font),
+            }),
+        })
+        content = DecodedStreamObject()
+        content.set_data(
+            b"BT /F1 14 Tf 3 Tr 10 60 Td (" + text.encode("ascii") + b") Tj ET"
+        )
+        page[NameObject("/Contents")] = writer._add_object(content)
         with path.open("wb") as stream:
             writer.write(stream)
 
@@ -150,6 +176,177 @@ class MergeTabTests(unittest.TestCase):
                 tab.delete_selected()
             self.assertEqual(tab.file_list.count(), 0)
             tab.prepare_to_close()
+
+    def test_ocr_button_accepts_multiple_selections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_pdf(root / "a.pdf", 100)
+            self.make_pdf(root / "b.pdf", 100)
+            Image.new("RGB", (30, 40), "white").save(root / "image.png")
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+
+            self.assertFalse(tab.ocr_button.isEnabled())
+            self.select(tab, "a.pdf")
+            self.assertTrue(tab.ocr_button.isEnabled())
+            self.select(tab, "a.pdf", "b.pdf")
+            self.assertTrue(tab.ocr_button.isEnabled())
+            self.select(tab, "image.png")
+            self.assertFalse(tab.ocr_button.isEnabled())
+            self.select(tab, "a.pdf", "image.png")
+            self.assertTrue(tab.ocr_button.isEnabled())
+
+    def test_ocr_runs_with_busy_dialog_and_refreshes_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            self.make_pdf(source, 100)
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+            self.select(tab, source.name)
+            started = Event()
+            release = Event()
+
+            def recognize(_path):
+                started.set()
+                release.wait(5)
+                return OCR_COMPLETED
+
+            tab.show()
+            with patch("merge_tab.add_searchable_text", side_effect=recognize), patch(
+                "merge_tab.QMessageBox.information"
+            ) as information:
+                tab.ocr_button.click()
+                self.wait_for(started.is_set)
+                self.assertIsNotNone(tab.ocr_progress)
+                self.assertEqual(
+                    (tab.ocr_progress.minimum(), tab.ocr_progress.maximum()), (0, 1)
+                )
+                self.assertFalse(tab.ocr_button.isEnabled())
+                release.set()
+                self.wait_for(lambda: tab.ocr_worker is None)
+                self.wait_for(lambda: not tab.preview.busy)
+
+            information.assert_called_once_with(
+                tab, "Texterkennung abgeschlossen",
+                "Die Texterkennung wurde erfolgreich abgeschlossen. "
+                "Die Datei enthält nun eine durchsuchbare Textebene.",
+            )
+            self.assertEqual(tab.preview.path, source)
+
+    def test_multi_ocr_lists_success_and_failure_by_filename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("success.pdf", "failure.pdf"):
+                self.make_pdf(root / name, 100)
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+            self.select(tab, "success.pdf", "failure.pdf")
+
+            def recognize(path):
+                if path.name == "failure.pdf":
+                    raise RuntimeError("Tesseract is unavailable")
+                return OCR_COMPLETED
+
+            tab.show()
+            with patch("merge_tab.add_searchable_text", side_effect=recognize), patch(
+                "merge_tab.show_result_dialog"
+            ) as warning:
+                tab.ocr_button.click()
+                self.wait_for(lambda: tab.ocr_worker is None)
+
+            warning.assert_called_once()
+            message = warning.call_args.args[2]
+            self.assertIn("success.pdf", message)
+            self.assertIn("failure.pdf: Tesseract is unavailable", message)
+
+    def test_rename_preview_selection_replaces_name_and_keeps_template_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            self.make_searchable_pdf(source, "123 123 123123 Max Mustermann")
+            tab = self.make_tab(root)
+            seen = {}
+
+            def interact():
+                dialog = self.app.activeModalWidget()
+                try:
+                    preview = dialog.findChild(OCRSelectableFilePreview)
+                    name_edit = dialog.findChild(QLineEdit)
+                    templates = dialog.findChild(TemplateControls)
+                    hint = dialog.findChild(QLabel, "renamePreviewHint")
+                    self.wait_for(
+                        lambda: preview.text_layer_checked and not preview.busy
+                        and preview.has_text_layer
+                    )
+                    self.assertEqual(hint.text(), RENAME_TEXT_HINT)
+                    templates.template_list.setCurrentRow(1)
+                    text = "".join(character for character, _ in preview.glyphs)
+                    rects = preview.character_rectangles()
+
+                    def select_range(start, end):
+                        QTest.mousePress(
+                            preview, Qt.MouseButton.LeftButton,
+                            pos=rects[start].center().toPoint(),
+                        )
+                        QTest.mouseMove(
+                            preview, rects[end].center().toPoint(), delay=10
+                        )
+                        QTest.mouseRelease(
+                            preview, Qt.MouseButton.LeftButton,
+                            pos=rects[end].center().toPoint(),
+                        )
+
+                    select_range(0, len("123 123 123123") - 1)
+                    self.assertEqual(name_edit.text(), "Rechnung_123_123_123123")
+                    start = text.index("Max Mustermann")
+                    select_range(start, start + len("Max Mustermann") - 1)
+                    self.assertEqual(name_edit.text(), "Rechnung_max_mustermann")
+                    seen["name"] = name_edit.text()
+                except Exception as error:
+                    seen["error"] = error
+                finally:
+                    dialog.reject()
+
+            QTimer.singleShot(0, interact)
+            tab.get_rename_name(source)
+            self.assertNotIn("error", seen, seen.get("error"))
+            self.assertEqual(seen["name"], "Rechnung_max_mustermann")
+
+    def test_rename_preview_without_ocr_keeps_manual_input_available(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            self.make_pdf(source, 100)
+            tab = self.make_tab(root)
+            seen = {}
+
+            def interact():
+                dialog = self.app.activeModalWidget()
+                try:
+                    preview = dialog.findChild(OCRSelectableFilePreview)
+                    name_edit = dialog.findChild(QLineEdit)
+                    hint = dialog.findChild(QLabel, "renamePreviewHint")
+                    self.wait_for(lambda: preview.text_layer_checked and not preview.busy)
+                    self.assertFalse(preview.has_text_layer)
+                    self.assertEqual(hint.text(), RENAME_NO_TEXT_HINT)
+                    name_edit.setText("manual_name")
+                    self.assertEqual(name_edit.text(), "manual_name")
+                    seen["manual_name"] = name_edit.text()
+                except Exception as error:
+                    seen["error"] = error
+                finally:
+                    dialog.reject()
+
+            QTimer.singleShot(0, interact)
+            tab.get_rename_name(source)
+            self.assertNotIn("error", seen, seen.get("error"))
+            self.assertEqual(seen["manual_name"], "manual_name")
+
+    def test_snake_case_handles_requested_examples(self):
+        self.assertEqual(snake_case("123 123 123123"), "123_123_123123")
+        self.assertEqual(snake_case("Rechnung Dezember 2026"), "rechnung_dezember_2026")
+        self.assertEqual(snake_case("Max Mustermann"), "max_mustermann")
 
     def test_rename_pdf_does_not_change_or_check_originals_folder(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -2,7 +2,7 @@
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
 from typing import Callable
@@ -11,6 +11,7 @@ from PIL import UnidentifiedImageError
 from pypdf import PdfReader
 
 from image_processing import SUPPORTED_EXTENSIONS, load_image, process_image
+from ocr import OCR_COMPLETED, TEXT_ALREADY_PRESENT, add_searchable_text, has_extractable_text
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -26,6 +27,12 @@ class BatchResult:
     cancelled: bool
     errors: list[str]
     resumed: int = 0
+    ocr_succeeded: int = 0
+    ocr_skipped: int = 0
+    ocr_failed: int = 0
+    ocr_success_files: list[str] = field(default_factory=list)
+    ocr_skipped_files: list[str] = field(default_factory=list)
+    ocr_errors: list[str] = field(default_factory=list)
 
 
 def list_source_images(source: Path) -> list[Path]:
@@ -99,10 +106,17 @@ def process_batch(
     resume: bool = False,
     deskew: bool = False,
     levels: int = 2,
+    ocr: bool = False,
 ) -> BatchResult:
     succeeded = 0
     resumed = 0
     errors: list[str] = []
+    ocr_succeeded = 0
+    ocr_skipped = 0
+    ocr_failed = 0
+    ocr_success_files: list[str] = []
+    ocr_skipped_files: list[str] = []
+    ocr_errors: list[str] = []
     run = (
         store.get_run("processing", source, destination)
         if store is not None and source is not None
@@ -148,6 +162,12 @@ def process_batch(
             and output_matches_record
             and is_valid_pdf(output)
         )
+        if completed and ocr:
+            try:
+                completed = has_extractable_text(output)
+            except Exception:
+                logger.exception("Could not verify OCR text in %s", output)
+                completed = False
         owned_output = (
             record is not None
             and record["status"] == "succeeded"
@@ -167,6 +187,9 @@ def process_batch(
         try:
             if completed:
                 resumed += 1
+                if ocr:
+                    ocr_skipped += 1
+                    ocr_skipped_files.append(output.name)
                 continue
             rgb = load_image(path)
             if cancelled.is_set():
@@ -196,6 +219,22 @@ def process_batch(
                 )
             save_pdf(processed, output, cancelled, grayscale=levels > 2)
             del processed
+            if ocr and not cancelled.is_set():
+                try:
+                    ocr_result = add_searchable_text(output)
+                    if ocr_result == OCR_COMPLETED:
+                        ocr_succeeded += 1
+                        ocr_success_files.append(output.name)
+                    elif ocr_result == TEXT_ALREADY_PRESENT:
+                        ocr_skipped += 1
+                        ocr_skipped_files.append(output.name)
+                    else:
+                        raise ValueError(f"Unbekanntes OCR-Ergebnis: {ocr_result}")
+                except Exception as error:
+                    message = describe_error(error)
+                    logger.exception("OCR failed for %s", output)
+                    ocr_failed += 1
+                    ocr_errors.append(f"{path.name}: {message}")
             output_stat = output.stat()
             if store is not None and source is not None:
                 store.put_item(
@@ -224,4 +263,8 @@ def process_batch(
                     source_stat.st_size, source_stat.st_mtime_ns, "failed",
                     error=message, output_name=output.name,
                 )
-    return BatchResult(succeeded, len(errors), cancelled.is_set(), errors, resumed)
+    return BatchResult(
+        succeeded, len(errors), cancelled.is_set(), errors, resumed,
+        ocr_succeeded, ocr_skipped, ocr_failed, ocr_success_files,
+        ocr_skipped_files, ocr_errors,
+    )

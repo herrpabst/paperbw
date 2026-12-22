@@ -13,6 +13,7 @@ from pypdf import PdfReader
 
 from batch import process_batch, validate_folders
 from image_processing import load_image, process_image, to_black_and_white
+from ocr import OCR_COMPLETED
 from pdf_output import ProcessingCancelled, save_pdf
 from progress_store import ProgressStore
 
@@ -309,6 +310,49 @@ class ProcessingTests(unittest.TestCase):
             )
             self.assertEqual((reprocessed.succeeded, reprocessed.resumed), (1, 0))
             self.assertNotEqual((target / "scan.pdf").read_bytes(), old_output)
+
+    def test_batch_ocr_reports_file_results_and_retries_failed_ocr_on_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            store = ProgressStore(root / "progress.sqlite3")
+            for name in ("success.png", "retry.png"):
+                Image.new("RGB", (40, 60), "white").save(source / name)
+            images = validate_folders(source, target)
+            store.ensure_run(
+                "processing", source, target,
+                {"threshold": 160, "ocr": True},
+            )
+
+            def fail_retry_pdf(path):
+                if path.name == "retry.pdf":
+                    raise RuntimeError("Tesseract is unavailable")
+                return OCR_COMPLETED
+
+            with patch("batch.add_searchable_text", side_effect=fail_retry_pdf):
+                first = process_batch(
+                    images, target, 160, Event(), lambda *_: None,
+                    store, source, ocr=True,
+                )
+
+            self.assertEqual((first.succeeded, first.ocr_succeeded, first.ocr_failed), (2, 1, 1))
+            self.assertEqual(first.ocr_success_files, ["success.pdf"])
+            self.assertEqual(first.ocr_errors, ["retry.png: RuntimeError: Tesseract is unavailable"])
+            self.assertTrue((target / "retry.pdf").is_file())
+
+            with patch("batch.has_extractable_text", return_value=False), patch(
+                "batch.add_searchable_text", return_value=OCR_COMPLETED
+            ):
+                retried = process_batch(
+                    images, target, 160, Event(), lambda *_: None,
+                    store, source, resume=True, ocr=True,
+                )
+
+            self.assertEqual((retried.succeeded, retried.resumed), (2, 0))
+            self.assertEqual(retried.ocr_success_files, ["retry.pdf", "success.pdf"])
 
 
 if __name__ == "__main__":

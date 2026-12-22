@@ -23,7 +23,9 @@ Eine kurze Einführung ist im Programm über **Hilfe → Anleitung...** erreichb
    Schwarz-Weiß-Schwellenwert. **Begradigen** dreht Bilder nur bei eindeutig erkennbarer Neigung
    anhand von Textzeilen oder Blatträndern. Unsichere Bilder bleiben unverändert;
    es erfolgt keine perspektivische Entzerrung. Vorschau und Stapelverarbeitung
-   verwenden dieselben Einstellungen.
+   verwenden dieselben Einstellungen. **Texterkennung (Deutsch und Englisch)**
+   ergänzt optional bei allen erzeugten PDFs lokal eine unsichtbare, durchsuchbare
+   Textebene. Ergebnisse und dateibezogene OCR-Fehler werden am Ende aufgelistet.
 3. Die gewünschten Bilder auswählen, einen anderen Zielordner auswählen und
    **AUSGEWÄHLTE BILDER IN PDFS UMWANDELN** drücken. Wenn sich der Ordnerinhalt vor dem Start geändert
    hat, wird die Liste aktualisiert und die Umwandlung muss erneut gestartet
@@ -54,11 +56,16 @@ geladen; große Vorschauen sind auf etwa 16 Megapixel begrenzt.
    alphabetisch aufgelistet; die gerade angeklickte Datei erscheint in der
    Vorschau. Bei PDFs wird die erste Seite angezeigt.
 2. Eine Datei auswählen und **Umbenennen** wählen oder eine bzw. mehrere
-   Dateien auswählen und **Löschen** wählen. Beim Umbenennen bleibt die
+   Dateien auswählen und **Löschen** wählen. **Texterkennung** kann für eine
+   oder mehrere ausgewählte Dateien gestartet werden; die Ergebnisliste zeigt
+   Erfolge, bereits vorhandene Textebenen und dateibezogene Fehler. Beim
+   Umbenennen bleibt die
    Dateierweiterung erhalten; andere Dateien und vorhandene `Originale`-Ordner
    werden nicht verändert. Schnellvorlagen lassen sich in der scrollbaren
-   Liste auswählen und direkt im Dialog verwalten. **Keine** entfernt den
-   zuletzt angewendeten Vorlagenpräfix.
+   Liste auswählen und direkt im Dialog verwalten. Text lässt sich in der
+   Umbenennen-Vorschau markieren und wird als Snake Case übernommen;
+   Vorlagenpräfixe bleiben erhalten. **Keine** entfernt den zuletzt
+   angewendeten Vorlagenpräfix.
 3. Zum Zusammenführen die gewünschten Dateien mit Strg oder Umschalt mehrfach auswählen. Sie
    werden in der Reihenfolge der Liste zusammengefügt. Eingabe-PDFs werden
    seitenweise übernommen, Bilder als PDF-Seiten ergänzt.
@@ -102,6 +109,16 @@ Der Tab **Dateien bearbeiten** unterstützt JPG, JPEG, PNG, BMP, TIF, TIFF und P
 im ausgewählten Ordner. Für die Vorschau werden Bilder verkleinert geladen;
 PDFs werden auf die erste Seite begrenzt. Die Originaldateien werden dadurch
 nicht verändert.
+
+Für **Texterkennung** muss Tesseract lokal installiert sein, einschließlich
+der deutschen (`deu`) und englischen (`eng`) Sprachdaten. Die Texterkennung
+läuft vollständig auf dem Computer. PDFs ohne extrahierbaren Text erhalten
+eine unsichtbare Textebene; das sichtbare Seitenbild wird nicht ersetzt.
+Unter Windows kann Tesseract über
+[die offizielle Download-Seite](https://github.com/tesseract-ocr/tesseract/releases/latest)
+installiert werden. Im Installer müssen `deu` und `eng` ausgewählt sein.
+Alternativ lässt sich Tesseract mit `winget install --id tesseract-ocr.tesseract`
+installieren; anschließend müssen beide Sprachdaten vorhanden sein.
 
 Vorhandene PDFs und doppelte Ausgabenamen werden vor dem Start als
 Namenskonflikt gemeldet. Auch später auftretende Konflikte werden nicht

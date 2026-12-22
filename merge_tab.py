@@ -1,7 +1,9 @@
 """Select documents from a folder and combine them into a PDF."""
 
 import logging
+import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 from threading import Event
 
@@ -9,7 +11,7 @@ from PySide6.QtCore import QItemSelectionModel, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QDialog, QDialogButtonBox,
+    QListWidgetItem, QMessageBox, QDialog, QDialogButtonBox, QProgressDialog,
     QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -18,15 +20,42 @@ from document_group import GroupCancelled, build_document
 from file_helpers import (
     list_supported_files, rename_without_overwrite, validate_new_name,
 )
-from file_preview import FilePreview
+from file_preview import FilePreview, OCRSelectableFilePreview
 from folder_selector import FolderSelector
+from ocr import OCR_COMPLETED, TEXT_ALREADY_PRESENT, add_searchable_text
 from progress_store import ProgressStore
+from result_dialog import show_result_dialog
 from retro_icons import retro_icon
 from template_controls import TemplateControls
 
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
+
+OCR_SUCCESS_MESSAGE = (
+    "Die Texterkennung wurde erfolgreich abgeschlossen. "
+    "Die Datei enthält nun eine durchsuchbare Textebene."
+)
+OCR_FAILURE_MESSAGE = (
+    "Die Texterkennung konnte nicht erfolgreich abgeschlossen werden. "
+    "Die Datei wurde nicht verändert."
+)
+RENAME_TEXT_HINT = (
+    "Markiere den gewünschten Text in der Vorschau, um ihn als Dateinamen "
+    "zu übernehmen."
+)
+RENAME_NO_TEXT_HINT = (
+    "Für diese Datei ist keine Texterkennung vorhanden. "
+    "Bitte führe zunächst die Texterkennung durch."
+)
+
+
+def snake_case(value: str) -> str:
+    value = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", value)
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    normalized = unicodedata.normalize("NFKD", value.casefold())
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "_", ascii_text).strip("_")
 
 
 def file_identity(path: Path) -> tuple[int, int, int, int]:
@@ -93,6 +122,38 @@ class MergeWorker(QThread):
             self.result.emit({"error": str(error), "failures": [], "output_created": output_created})
 
 
+class OCRWorker(QThread):
+    result = Signal(object)
+    progress = Signal(int, int, str)
+
+    def __init__(self, paths: list[Path]):
+        super().__init__()
+        self.paths = paths
+
+    def run(self) -> None:
+        results = {"succeeded": [], "already_present": [], "failed": []}
+        for index, path in enumerate(self.paths, start=1):
+            self.progress.emit(index - 1, len(self.paths), path.name)
+            if path.suffix.lower() != ".pdf":
+                results["failed"].append(
+                    (path, "Texterkennung ist nur für PDF-Dateien verfügbar.")
+                )
+            else:
+                try:
+                    status = add_searchable_text(path)
+                    if status == OCR_COMPLETED:
+                        results["succeeded"].append(path)
+                    elif status == TEXT_ALREADY_PRESENT:
+                        results["already_present"].append(path)
+                    else:
+                        raise ValueError(f"Unbekanntes OCR-Ergebnis: {status}")
+                except Exception as error:
+                    logger.exception("OCR failed for %s", path)
+                    results["failed"].append((path, str(error)))
+            self.progress.emit(index, len(self.paths), path.name)
+        self.result.emit(results)
+
+
 class MergeTab(QWidget):
     def __init__(self, store: ProgressStore, parent=None):
         super().__init__(parent)
@@ -102,6 +163,10 @@ class MergeTab(QWidget):
         self.unresolved_legacy_group: dict | None = None
         self.worker: MergeWorker | None = None
         self.worker_result: dict | None = None
+        self.ocr_worker: OCRWorker | None = None
+        self.ocr_result: dict | None = None
+        self.ocr_progress: QProgressDialog | None = None
+        self.editing_enabled = True
         self.closing = False
         layout = QVBoxLayout(self)
         self.folder_selector = FolderSelector(
@@ -125,6 +190,11 @@ class MergeTab(QWidget):
         self.rename_button.clicked.connect(self.rename_selected)
         self.rename_button.setEnabled(False)
         file_buttons.addWidget(self.rename_button)
+        self.ocr_button = QPushButton("Texterkennung")
+        self.ocr_button.setIcon(retro_icon("ocr"))
+        self.ocr_button.setEnabled(False)
+        self.ocr_button.clicked.connect(self.recognize_text)
+        file_buttons.addWidget(self.ocr_button)
         self.delete_button = QPushButton("Löschen")
         self.delete_button.setIcon(retro_icon("delete"))
         self.delete_button.clicked.connect(self.delete_selected)
@@ -260,9 +330,135 @@ class MergeTab(QWidget):
         self.update_file_action_buttons()
 
     def update_file_action_buttons(self) -> None:
-        selected_count = len(self.file_list.selectedItems())
-        self.rename_button.setEnabled(selected_count == 1)
-        self.delete_button.setEnabled(selected_count >= 1)
+        selected = self.file_list.selectedItems()
+        selected_count = len(selected)
+        self.rename_button.setEnabled(self.editing_enabled and selected_count == 1)
+        self.ocr_button.setEnabled(
+            self.editing_enabled
+            and any(
+                Path(item.data(Qt.ItemDataRole.UserRole)).suffix.lower() == ".pdf"
+                for item in selected
+            )
+        )
+        self.delete_button.setEnabled(self.editing_enabled and bool(selected))
+
+    def recognize_text(self) -> None:
+        if not self.editing_enabled:
+            return
+        paths = [
+            Path(self.file_list.item(index).data(Qt.ItemDataRole.UserRole))
+            for index in range(self.file_list.count())
+            if self.file_list.item(index).isSelected()
+        ]
+        if not paths:
+            return
+        self.ocr_result = None
+        self.ocr_worker = OCRWorker(paths)
+        self.ocr_worker.result.connect(self.set_ocr_result)
+        self.ocr_worker.progress.connect(self.ocr_progress_changed)
+        self.ocr_worker.finished.connect(self.finish_ocr)
+        self.ocr_progress = QProgressDialog(
+            "Texterkennung wird vorbereitet...", "", 0, len(paths), self
+        )
+        self.ocr_progress.setCancelButton(None)
+        self.ocr_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self.ocr_progress.setMinimumDuration(0)
+        self.ocr_progress.setValue(0)
+        self.ocr_progress.show()
+        self.set_editing_enabled(False)
+        self.ocr_worker.start()
+
+    def ocr_progress_changed(self, index: int, total: int, name: str) -> None:
+        if self.ocr_progress is not None:
+            self.ocr_progress.setLabelText(
+                f"Texterkennung ({index}/{total}): {name}"
+            )
+            self.ocr_progress.setValue(index)
+
+    def set_ocr_result(self, result: dict) -> None:
+        self.ocr_result = result
+
+    def finish_ocr(self) -> None:
+        worker = self.ocr_worker
+        result = self.ocr_result
+        self.ocr_worker = None
+        if self.ocr_progress is not None:
+            self.ocr_progress.close()
+            self.ocr_progress = None
+        self.set_editing_enabled(True)
+        if worker is None or result is None:
+            QMessageBox.warning(
+                self, "Texterkennung fehlgeschlagen",
+                f"{OCR_FAILURE_MESSAGE}\n\nDer Vorgang wurde unerwartet beendet.",
+            )
+            return
+        if len(worker.paths) == 1 and result["already_present"]:
+            QMessageBox.information(
+                self, "Textebene bereits vorhanden",
+                "Die ausgewählte Datei enthält bereits eine Textebene. "
+                "Eine erneute OCR-Texterkennung ist nicht erforderlich.",
+            )
+        elif len(worker.paths) == 1 and result["succeeded"]:
+            self.preview.show_file(worker.paths[0])
+            QMessageBox.information(self, "Texterkennung abgeschlossen", OCR_SUCCESS_MESSAGE)
+        elif len(worker.paths) == 1 and result["failed"]:
+            path, error = result["failed"][0]
+            QMessageBox.warning(
+                self, "Texterkennung fehlgeschlagen",
+                f"{OCR_FAILURE_MESSAGE}\n\n{path.name}: {error}",
+            )
+        else:
+            sections = []
+            if result["succeeded"]:
+                sections.append(
+                    f"Erfolgreich ({len(result['succeeded'])}):\n"
+                    + "\n".join(f"• {path.name}" for path in result["succeeded"])
+                )
+            if result["already_present"]:
+                sections.append(
+                    f"Textebene bereits vorhanden ({len(result['already_present'])}):\n"
+                    + "\n".join(f"• {path.name}" for path in result["already_present"])
+                )
+            if result["failed"]:
+                sections.append(
+                    f"Fehlgeschlagen ({len(result['failed'])}):\n"
+                    + "\n".join(
+                        f"• {path.name}: {error}" for path, error in result["failed"]
+                    )
+                )
+            if result["failed"] and result["succeeded"]:
+                summary = "Die Texterkennung wurde teilweise erfolgreich abgeschlossen."
+            elif result["failed"]:
+                summary = (
+                    "Die Texterkennung konnte nicht erfolgreich abgeschlossen werden. "
+                    "Die betroffenen Dateien wurden nicht verändert."
+                )
+            elif result["succeeded"]:
+                summary = (
+                    "Die Texterkennung wurde erfolgreich abgeschlossen. "
+                    "Die Dateien enthalten nun durchsuchbare Textebenen."
+                )
+            else:
+                summary = (
+                    "Die ausgewählten Dateien enthalten bereits Textebenen. "
+                    "Eine erneute OCR-Texterkennung ist nicht erforderlich."
+                )
+            message = summary + "\n\n" + "\n\n".join(sections)
+            title = (
+                "Texterkennung mit Fehlern" if result["failed"]
+                else "Texterkennung abgeschlossen"
+            )
+            show_result_dialog(self, title, message)
+            if result["succeeded"]:
+                current = self.file_list.currentItem()
+                current_path = (
+                    Path(current.data(Qt.ItemDataRole.UserRole))
+                    if current is not None else None
+                )
+                self.preview.show_file(
+                    current_path if current_path in result["succeeded"]
+                    else result["succeeded"][0]
+                )
 
     def delete_selected(self) -> None:
         if self.folder is None:
@@ -331,7 +527,7 @@ class MergeTab(QWidget):
     def get_rename_name(self, source: Path) -> tuple[str, bool]:
         dialog = QDialog(self)
         dialog.setWindowTitle("Datei umbenennen")
-        dialog.resize(560, 320)
+        dialog.resize(780, 700)
         dialog_layout = QVBoxLayout(dialog)
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Neuer Dateiname (ohne Erweiterung):"))
@@ -340,17 +536,46 @@ class MergeTab(QWidget):
         name_edit.setText(source.stem)
         name_row.addWidget(name_edit, 1)
         dialog_layout.addLayout(name_row)
+        preview_hint = QLabel(RENAME_TEXT_HINT)
+        preview_hint.setObjectName("renamePreviewHint")
+        preview_hint.setWordWrap(True)
+        dialog_layout.addWidget(preview_hint)
+        preview = OCRSelectableFilePreview(dialog)
+        dialog_layout.addWidget(preview, 1)
         templates = TemplateControls(self.store, lambda: name_edit)
         templates.templates_changed.connect(self.template_controls.refresh)
         templates.templates_changed.connect(self.template_controls.templates_changed.emit)
         dialog_layout.addWidget(templates)
+
+        def update_preview_hint(available: bool, error: str) -> None:
+            if error:
+                preview_hint.setText(f"Die Textebene konnte nicht gelesen werden: {error}")
+            elif not preview.text_layer_checked:
+                preview_hint.setText(RENAME_TEXT_HINT)
+            else:
+                preview_hint.setText(
+                    RENAME_TEXT_HINT if available else RENAME_NO_TEXT_HINT
+                )
+
+        preview.text_layer_ready.connect(update_preview_hint)
+
+        def use_selected_text(value: str) -> None:
+            prefix = templates.applied_prefixes.get(name_edit, "")
+            filename = prefix + snake_case(value)
+            name_edit.setText(filename)
+            name_edit.setCursorPosition(len(filename))
+
+        preview.text_selected.connect(use_selected_text)
+        preview.show_file(source)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        preview.shutdown()
+        if not accepted:
             return "", False
         return name_edit.text(), True
 
@@ -409,13 +634,13 @@ class MergeTab(QWidget):
         self.worker_result = result
 
     def set_editing_enabled(self, enabled: bool) -> None:
+        self.editing_enabled = enabled
         for widget in (
             self.folder_selector, self.file_list, self.name_edit, self.template_controls,
-            self.delete_checkbox, self.save_button, self.rename_button, self.delete_button,
+            self.delete_checkbox, self.save_button,
         ):
             widget.setEnabled(enabled)
-        if enabled:
-            self.update_file_action_buttons()
+        self.update_file_action_buttons()
 
     def finish_save(self) -> None:
         worker = self.worker
@@ -467,14 +692,21 @@ class MergeTab(QWidget):
         self.initial_folder_timer.stop()
         if self.worker is not None:
             self.worker.cancelled.set()
+        if self.ocr_worker is not None:
+            self.ocr_worker.wait()
         self.preview.shutdown()
 
     def closeEvent(self, event) -> None:
-        if self.worker is not None and self.worker.isRunning():
+        if (
+            (self.worker is not None and self.worker.isRunning())
+            or (self.ocr_worker is not None and self.ocr_worker.isRunning())
+        ):
             if not self.closing:
-                self.worker.finished.connect(self.close)
+                worker = self.worker or self.ocr_worker
+                worker.finished.connect(self.close)
             self.closing = True
-            self.worker.cancelled.set()
+            if self.worker is not None:
+                self.worker.cancelled.set()
             event.ignore()
             return
         self.prepare_to_close()

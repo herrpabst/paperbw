@@ -5,6 +5,7 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -19,6 +20,7 @@ from pypdf import PdfReader
 
 import main
 from main import MainWindow
+from ocr import OCR_COMPLETED
 from progress_store import ProgressStore
 
 
@@ -305,7 +307,7 @@ class GuiTests(unittest.TestCase):
             self.wait_for_preview(window)
             self.assertFalse(window.binary_image.isNull())
             self.assertTrue(window.start_button.isEnabled())
-            with patch("main.QMessageBox.information") as success:
+            with patch("main.show_result_dialog") as success:
                 window.start_batch()
                 self.wait_for(lambda: window.worker is None)
             self.assertEqual(success.call_count, 1)
@@ -359,7 +361,7 @@ class GuiTests(unittest.TestCase):
             self.wait_for_preview(window)
             self.assertEqual(window.preview_path, source / "b.jpg")
             self.assertTrue(window.start_button.isEnabled())
-            with patch("main.QMessageBox.information"):
+            with patch("main.show_result_dialog"):
                 window.start_button.click()
                 self.wait_for(lambda: window.worker is None)
             self.assertTrue((target / "a.pdf").is_file())
@@ -487,12 +489,116 @@ class GuiTests(unittest.TestCase):
             )
             self.assertIn("Vorschau fehlgeschlagen", window.preview_status.text())
             self.assertTrue(window.start_button.isEnabled())
-            with patch("main.QMessageBox.warning") as warning:
+            window.image_list.selectAll()
+            with patch("main.show_result_dialog") as warning:
                 window.start_button.click()
                 self.wait_for(lambda: window.worker is None)
             warning.assert_called_once()
             self.assertTrue((target / "b.pdf").is_file())
             window.close()
+
+    def test_selected_image_batch_can_run_with_ocr_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "in"
+            target = root / "out"
+            source.mkdir()
+            target.mkdir()
+            Image.new("RGB", (40, 60), "white").save(source / "a.png")
+            Image.new("RGB", (40, 60), "white").save(source / "b.png")
+            window = MainWindow(ProgressStore(root / "state.sqlite3"))
+            window.source_edit.setText(str(source))
+            window.destination_edit.setText(str(target))
+            self.wait_for(
+                lambda: window.preview_path == source / "a.png"
+                and not window.preview_busy and not window.preview_dirty
+            )
+            window.image_list.clearSelection()
+            window.image_list.item(1).setSelected(True)
+            window.ocr_checkbox.setChecked(True)
+
+            with patch("batch.add_searchable_text", return_value=OCR_COMPLETED), patch(
+                "main.show_result_dialog"
+            ) as information:
+                window.start_button.click()
+                self.wait_for(lambda: window.worker is None)
+
+            self.assertTrue((target / "b.pdf").is_file())
+            self.assertFalse((target / "a.pdf").exists())
+            self.assertIn("b.pdf", information.call_args.args[2])
+            window.close()
+
+    def test_batch_result_keeps_all_successes_and_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = MainWindow(ProgressStore(Path(directory) / "state.sqlite3"))
+            successes = [f"success-{index}.pdf" for index in range(100)]
+            errors = [f"failure-{index}.png: Grund" for index in range(20)]
+            window.batch_result = main.BatchResult(
+                100, len(errors), False, errors,
+                ocr_succeeded=len(successes), ocr_success_files=successes,
+                ocr_failed=1, ocr_errors=["ocr-error.pdf: Grund"],
+            )
+            window.worker = SimpleNamespace(destination=Path(directory), ocr=True)
+            with patch("main.show_result_dialog") as dialog:
+                window.worker_finished()
+
+            title, message = dialog.call_args.args[1:]
+            self.assertEqual(title, "Verarbeitung mit Fehlern")
+            for entry in successes + errors + ["ocr-error.pdf: Grund"]:
+                self.assertIn(entry, message)
+            window.close()
+
+    def test_batch_locks_tabs_and_resets_progress_for_all_outcomes(self):
+        outcomes = (
+            main.BatchResult(1, 0, False, []),
+            main.BatchResult(0, 1, False, ["Fehler"]),
+            main.BatchResult(0, 0, True, []),
+            None,
+        )
+        for outcome in outcomes:
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, target = root / "in", root / "out"
+                source.mkdir()
+                target.mkdir()
+                Image.new("RGB", (40, 60), "white").save(source / "a.png")
+                window = MainWindow(ProgressStore(root / "state.sqlite3"))
+                window.show()
+                window.source_edit.setText(str(source))
+                window.destination_edit.setText(str(target))
+                self.wait_for_preview(window)
+                started = Event()
+                release = Event()
+
+                def process(_images, _destination, _threshold, _cancelled, progress, *_args):
+                    progress(2, 2, "a.png")
+                    started.set()
+                    if not release.wait(5):
+                        raise RuntimeError("Test timed out")
+                    return outcome
+
+                try:
+                    with patch("main.process_batch", process), patch(
+                        "main.show_result_dialog"
+                    ), patch("main.QMessageBox.critical"):
+                        window.start_batch()
+                        self.wait_for(lambda: started.is_set() and window.progress.value() == 1)
+                        self.assertFalse(window.tabs.tabBar().isEnabled())
+                        self.assertFalse(window.tabs.isTabEnabled(1))
+                        QTest.keyClick(
+                            window.tabs, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier
+                        )
+                        self.assertEqual(window.tabs.currentIndex(), 0)
+                        release.set()
+                        self.wait_for(lambda: window.worker is None)
+                        self.assertEqual(window.progress.value(), 0)
+                        self.assertTrue(window.tabs.tabBar().isEnabled())
+                        self.assertTrue(window.tabs.isTabEnabled(1))
+                finally:
+                    release.set()
+                    if window.worker is not None:
+                        self.wait_for(lambda: window.worker is None)
+                    window.close()
 
     def test_closing_during_batch_requests_cancellation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -622,7 +728,7 @@ class GuiTests(unittest.TestCase):
             window = MainWindow(ProgressStore(database))
             window.source_edit.setText(str(source))
             window.destination_edit.setText(str(target))
-            with patch("main.QMessageBox.information"):
+            with patch("main.show_result_dialog"):
                 window.start_batch()
                 self.wait_for(lambda: window.worker is None)
             first_pdf = (target / "scan.pdf").read_bytes()
@@ -634,7 +740,7 @@ class GuiTests(unittest.TestCase):
             resumed.deskew_checkbox.setChecked(True)
             with (
                 patch("main.choose_existing_run", return_value="resume"),
-                patch("main.QMessageBox.information"),
+                patch("main.show_result_dialog"),
                 patch("batch.load_image", side_effect=AssertionError("should resume")),
             ):
                 resumed.start_batch()
@@ -673,7 +779,7 @@ class GuiTests(unittest.TestCase):
             preview_pixels = np.frombuffer(preview.constBits(), dtype=np.uint8).reshape(
                 preview.height(), preview.bytesPerLine()
             )[:, :preview.width()].copy()
-            with patch("main.QMessageBox.information"):
+            with patch("main.show_result_dialog"):
                 window.start_batch()
                 self.assertFalse(window.deskew_checkbox.isEnabled())
                 self.assertFalse(window.levels_slider.isEnabled())
@@ -701,7 +807,7 @@ class GuiTests(unittest.TestCase):
             try:
                 with (
                     patch("main.choose_existing_run", return_value="resume"),
-                    patch("main.QMessageBox.information"),
+                    patch("main.show_result_dialog"),
                     patch.object(main.PreviewTask, "run", wait_for_release),
                 ):
                     resumed.start_batch()
@@ -738,7 +844,7 @@ class GuiTests(unittest.TestCase):
             window.destination_edit.setText(str(target))
             window.deskew_checkbox.setChecked(True)
             with patch("main.choose_existing_run", return_value="resume"), patch(
-                "main.QMessageBox.information"
+                "main.show_result_dialog"
             ):
                 window.start_batch()
                 self.wait_for(lambda: window.worker is None)

@@ -101,6 +101,14 @@ def retro_icon(name: str) -> QIcon:
             rect(3, y, 10, 3, "#173c88")
             rect(4, y + 1, 2, 1, "#ffffff")
             rect(7, y + 1, 5, 1, "#d0dfff")
+    elif name == "ocr":
+        rect(2, 1, 12, 14, "#202020")
+        rect(3, 2, 10, 12, "#ffffff")
+        rect(5, 4, 6, 1, "#173c88")
+        rect(4, 6, 8, 1, "#173c88")
+        rect(5, 8, 6, 1, "#173c88")
+        rect(4, 10, 8, 1, "#173c88")
+        rect(6, 12, 4, 1, "#173c88")
     else:
         painter.end()
         raise ValueError(f"Unbekanntes Retro-Icon: {name}")

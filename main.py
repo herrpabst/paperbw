@@ -42,6 +42,7 @@ from merge_tab import MergeTab
 from preview_canvas import PreviewCanvas
 from progress_store import ProgressStore, default_database_path
 from rename_tab import RenameTab
+from result_dialog import show_result_dialog
 from resume_dialog import choose_existing_run
 from retro_icons import retro_icon
 
@@ -109,6 +110,7 @@ class BatchWorker(QThread):
         resume: bool,
         deskew: bool = False,
         levels: int = 2,
+        ocr: bool = False,
     ):
         super().__init__()
         self.images = images
@@ -119,6 +121,7 @@ class BatchWorker(QThread):
         self.resume = resume
         self.deskew = deskew
         self.levels = levels
+        self.ocr = ocr
         self.cancelled = Event()
 
     def run(self) -> None:
@@ -134,6 +137,7 @@ class BatchWorker(QThread):
                 self.resume,
                 self.deskew,
                 self.levels,
+                self.ocr,
             )
         except Exception as error:
             logger.exception("Batch processing stopped unexpectedly")
@@ -169,6 +173,7 @@ class MainWindow(QMainWindow):
         self.source_timer.timeout.connect(self.refresh_source_images)
         self.worker: BatchWorker | None = None
         self.batch_result: BatchResult | None = None
+        self.batch_tab_states: list[bool] | None = None
         self.closing = False
         self.folder_buttons: list[QPushButton] = []
         self.progress_store = progress_store or ProgressStore()
@@ -251,6 +256,8 @@ class MainWindow(QMainWindow):
         self.deskew_checkbox = QCheckBox("Begradigen (nur bei sicherer Erkennung)")
         self.deskew_checkbox.toggled.connect(self.deskew_changed)
         layout.addWidget(self.deskew_checkbox)
+        self.ocr_checkbox = QCheckBox("Texterkennung (Deutsch und Englisch)")
+        layout.addWidget(self.ocr_checkbox)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
@@ -382,6 +389,15 @@ class MainWindow(QMainWindow):
         )
         return False
 
+    def current_source_list_matches(self, source: Path, listed: list[Path]) -> bool:
+        try:
+            images = list_source_images(source)
+        except (ValueError, OSError) as error:
+            self.refresh_source_images()
+            QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
+            return False
+        return self.source_list_matches(images, listed)
+
     def threshold_changed(self, value: int) -> None:
         self.threshold_label.setText(str(value))
         if self.preview_path:
@@ -499,7 +515,7 @@ class MainWindow(QMainWindow):
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
             return
-        if not self.source_list_matches(images, listed):
+        if not self.current_source_list_matches(source, listed):
             return
 
         existing = self.progress_store.get_run("processing", source, destination)
@@ -510,6 +526,7 @@ class MainWindow(QMainWindow):
         threshold = self.slider.value()
         deskew = self.deskew_checkbox.isChecked()
         levels = self.levels_slider.value()
+        ocr = self.ocr_checkbox.isChecked()
         if has_progress:
             done = 0
             skipped = 0
@@ -563,9 +580,11 @@ class MainWindow(QMainWindow):
             threshold = existing["state"].get("threshold", threshold)
             deskew = existing["state"].get("deskew", False)
             levels = existing["state"].get("levels", 2)
+            ocr = existing["state"].get("ocr", False)
             self.slider.setValue(threshold)
             self.deskew_checkbox.setChecked(deskew)
             self.levels_slider.setValue(levels)
+            self.ocr_checkbox.setChecked(ocr)
 
         try:
             images = validate_folders(
@@ -574,19 +593,21 @@ class MainWindow(QMainWindow):
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Verarbeitung nicht gestartet", str(error))
             return
-        if not self.source_list_matches(images, listed):
+        if not self.current_source_list_matches(source, listed):
             return
 
         self.progress_store.ensure_run(
             "processing",
             source,
             destination,
-            {} if resume else {"threshold": threshold, "deskew": deskew, "levels": levels},
+            {} if resume else {
+                "threshold": threshold, "deskew": deskew, "levels": levels, "ocr": ocr,
+            },
         )
         if not resume:
             self.progress_store.save_state(
                 "processing", source, destination,
-                {"threshold": threshold, "deskew": deskew, "levels": levels},
+                {"threshold": threshold, "deskew": deskew, "levels": levels, "ocr": ocr},
             )
         self.progress.setRange(0, len(images))
         self.progress.setValue(0)
@@ -599,6 +620,14 @@ class MainWindow(QMainWindow):
         self.slider.setEnabled(False)
         self.levels_slider.setEnabled(False)
         self.deskew_checkbox.setEnabled(False)
+        self.ocr_checkbox.setEnabled(False)
+        self.batch_tab_states = [
+            self.tabs.isTabEnabled(index) for index in range(self.tabs.count())
+        ]
+        for index in range(self.tabs.count()):
+            if index != self.tabs.currentIndex():
+                self.tabs.setTabEnabled(index, False)
+        self.tabs.tabBar().setEnabled(False)
         self.batch_result = None
         self.worker = BatchWorker(
             images,
@@ -609,6 +638,7 @@ class MainWindow(QMainWindow):
             resume,
             deskew,
             levels,
+            ocr,
         )
         self.worker.progress.connect(self.batch_progress)
         self.worker.result.connect(self.batch_complete)
@@ -629,6 +659,12 @@ class MainWindow(QMainWindow):
         result = self.batch_result
         worker = self.worker
         self.worker = None
+        self.progress.setValue(0)
+        if self.batch_tab_states is not None:
+            for index, enabled in enumerate(self.batch_tab_states):
+                self.tabs.setTabEnabled(index, enabled)
+            self.batch_tab_states = None
+            self.tabs.tabBar().setEnabled(True)
         if self.closing:
             self.close()
             return
@@ -640,39 +676,63 @@ class MainWindow(QMainWindow):
         self.slider.setEnabled(True)
         self.levels_slider.setEnabled(True)
         self.deskew_checkbox.setEnabled(True)
+        self.ocr_checkbox.setEnabled(True)
         self.update_start_enabled()
         if result is None or worker is None:
             QMessageBox.critical(self, "Fehler", "Die Verarbeitung wurde unerwartet beendet.")
             return
-        self.progress.setValue(result.succeeded + result.failed + result.resumed)
         details = (
             f"Erfolgreich verarbeitet: {result.succeeded}\n"
             f"Bereits erledigt: {result.resumed}\n"
             f"Fehlgeschlagen: {result.failed}\n"
             f"Zielordner: {worker.destination}"
         )
+        if worker.ocr:
+            details += (
+                f"\n\nTexterkennung erfolgreich: {result.ocr_succeeded}\n"
+                f"Textebene bereits vorhanden: {result.ocr_skipped}\n"
+                f"Texterkennung fehlgeschlagen: {result.ocr_failed}"
+            )
+            if result.ocr_success_files:
+                details += (
+                    "\n\nErfolgreich erkannt:\n"
+                    + "\n".join(result.ocr_success_files)
+                )
+            if result.ocr_skipped_files:
+                details += (
+                    "\n\nBereits durchsuchbar:\n"
+                    + "\n".join(result.ocr_skipped_files)
+                )
+            if result.ocr_errors:
+                details += "\n\nFehler bei der Texterkennung:\n" + "\n".join(result.ocr_errors)
         if result.errors:
-            details += "\n\nFehler:\n" + "\n".join(result.errors[:5])
-            if len(result.errors) > 5:
-                details += f"\n... und {len(result.errors) - 5} weitere."
+            details += "\n\nFehler:\n" + "\n".join(result.errors)
         if result.cancelled:
-            QMessageBox.information(self, "Abgebrochen", "ABGEBROCHEN – Verarbeitung wurde vom Benutzer gestoppt.\n\n" + details)
-        elif result.failed:
-            QMessageBox.warning(self, "Verarbeitung mit Fehlern", "Die Verarbeitung wurde mit Fehlern beendet.\n\n" + details)
+            show_result_dialog(self, "Abgebrochen", "ABGEBROCHEN – Verarbeitung wurde vom Benutzer gestoppt.\n\n" + details)
+        elif result.failed or result.ocr_failed:
+            show_result_dialog(self, "Verarbeitung mit Fehlern", "Die Verarbeitung wurde mit Fehlern beendet.\n\n" + details)
         else:
-            QMessageBox.information(self, "Erfolg", "SUCCESS – Verarbeitung erfolgreich abgeschlossen!\n\n" + details)
+            show_result_dialog(self, "Erfolg", "SUCCESS – Verarbeitung erfolgreich abgeschlossen!\n\n" + details)
 
     def show_help(self) -> None:
         HelpDialog(self).exec()
 
     def closeEvent(self, event) -> None:
         merge_worker = self.merge_tab.worker
+        ocr_worker = self.merge_tab.ocr_worker
         if (
             (self.worker is not None and self.worker.isRunning())
             or (merge_worker is not None and merge_worker.isRunning())
+            or (ocr_worker is not None and ocr_worker.isRunning())
         ):
-            if not self.closing and merge_worker is not None and merge_worker.isRunning():
-                merge_worker.finished.connect(self.close)
+            if not self.closing:
+                active_worker = (
+                    merge_worker if merge_worker is not None and merge_worker.isRunning()
+                    else ocr_worker if ocr_worker is not None and ocr_worker.isRunning()
+                    else None
+                )
+                if active_worker is not None:
+                    active_worker.finished.connect(self.close)
             self.closing = True
             self.cancel_batch()
             if merge_worker is not None:
