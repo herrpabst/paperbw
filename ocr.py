@@ -14,6 +14,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import ContentStream, DecodedStreamObject, NameObject
 
+from pdfium_lock import pdfium_lock
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -98,7 +99,11 @@ def _render_for_ocr(page) -> Image.Image:
 
 
 def add_searchable_text(path: Path) -> str:
-    """OCR a PDF and atomically replace it only after validating the result."""
+    """OCR textless pages and replace the PDF only after validating new text.
+
+    Pages with no OCR result remain untouched. If none yields text, fail
+    rather than reporting success based on text that was already present.
+    """
     if path.is_symlink():
         raise ValueError("Verknüpfungen werden aus Sicherheitsgründen nicht verändert.")
     initial_stat = path.stat()
@@ -115,36 +120,45 @@ def add_searchable_text(path: Path) -> str:
                 raise ValueError("Verschlüsselte PDFs können nicht bearbeitet werden.")
             if not reader.pages:
                 raise ValueError("Das PDF enthält keine Seiten.")
-            if _reader_has_extractable_text(reader):
+            original_text = [
+                page.extract_text() or "" for page in reader.pages
+            ]
+            if all(text.strip() for text in original_text):
                 return TEXT_ALREADY_PRESENT
 
-            pdf_document = pdfium.PdfDocument(str(path))
+            with pdfium_lock:
+                pdf_document = pdfium.PdfDocument(str(path))
             try:
-                if len(pdf_document) != len(reader.pages):
+                with pdfium_lock:
+                    page_count = len(pdf_document)
+                if page_count != len(reader.pages):
                     raise ValueError("Die PDF-Seiten konnten nicht vollständig gelesen werden.")
                 writer = PdfWriter()
                 writer.clone_document_from_reader(reader)
-                recognized_text = False
+                recognized_pages = []
 
                 for index, original_page in enumerate(writer.pages):
-                    rendered_page = pdf_document[index]
-                    try:
-                        image = _render_for_ocr(rendered_page)
+                    if original_text[index].strip():
+                        continue
+                    with pdfium_lock:
+                        rendered_page = pdf_document[index]
                         try:
-                            overlay_data = pytesseract.image_to_pdf_or_hocr(
-                                image, extension="pdf", lang="deu+eng"
-                            )
+                            image = _render_for_ocr(rendered_page)
                         finally:
-                            image.close()
+                            rendered_page.close()
+                    try:
+                        overlay_data = pytesseract.image_to_pdf_or_hocr(
+                            image, extension="pdf", lang="deu+eng"
+                        )
                     finally:
-                        rendered_page.close()
+                        image.close()
 
                     overlay_reader = PdfReader(BytesIO(overlay_data), strict=False)
                     if not overlay_reader.pages:
                         raise ValueError("Die OCR lieferte kein gültiges Ergebnis.")
                     overlay_page = overlay_reader.pages[0]
-                    if (overlay_page.extract_text() or "").strip():
-                        recognized_text = True
+                    if not (overlay_page.extract_text() or "").strip():
+                        continue
                     _remove_images(overlay_page, overlay_reader)
 
                     original_page.transfer_rotation_to_content()
@@ -165,10 +179,12 @@ def add_searchable_text(path: Path) -> str:
                     original_page.merge_transformed_page(
                         overlay_page, transformation, over=True
                     )
+                    recognized_pages.append(index)
             finally:
-                pdf_document.close()
+                with pdfium_lock:
+                    pdf_document.close()
 
-            if not recognized_text:
+            if not recognized_pages:
                 raise ValueError("Es konnte kein Text in der PDF-Datei erkannt werden.")
 
             with tempfile.NamedTemporaryFile(
@@ -189,8 +205,12 @@ def add_searchable_text(path: Path) -> str:
             raise ValueError("Die Datei wurde während der Texterkennung verändert.")
 
         validated = PdfReader(str(temporary_path), strict=False)
-        if len(validated.pages) != len(reader.pages) or not any(
-            (page.extract_text() or "").strip() for page in validated.pages
+        if len(validated.pages) != len(original_text) or any(
+            not (validated.pages[index].extract_text() or "").strip()
+            for index in recognized_pages
+        ) or any(
+            (validated.pages[index].extract_text() or "") != text
+            for index, text in enumerate(original_text) if text.strip()
         ):
             raise ValueError("Die erzeugte PDF-Datei enthält keine gültige Textebene.")
 

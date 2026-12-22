@@ -2,6 +2,7 @@
 
 import logging
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -208,16 +209,31 @@ def process_batch(
                 or source_stat.st_mtime_ns != current_stat.st_mtime_ns
             ):
                 raise ValueError("Die Quelldatei wurde während der Verarbeitung verändert.")
-            if output.exists() and owned_output:
-                output.unlink()
-                previous_output_retained = False
-            if store is not None and source is not None:
+            if store is not None and source is not None and not previous_output_retained:
                 store.put_item(
                     "processing", source, destination, path.name, path.name,
                     source_stat.st_size, source_stat.st_mtime_ns, "processing",
                     output_name=output.name,
                 )
-            save_pdf(processed, output, cancelled, grayscale=levels > 2)
+            if previous_output_retained:
+                with tempfile.TemporaryDirectory(
+                    prefix=".paperbw-reprocess-", dir=destination
+                ) as directory:
+                    replacement = Path(directory) / output.name
+                    save_pdf(processed, replacement, cancelled, grayscale=levels > 2)
+                    if cancelled.is_set():
+                        raise ProcessingCancelled()
+                    current_output = output.stat()
+                    if (
+                        output.is_symlink()
+                        or current_output.st_size != record["output_size"]
+                        or current_output.st_mtime_ns != record["output_modified_ns"]
+                    ):
+                        raise ValueError("Die vorhandene PDF-Datei wurde während der Verarbeitung verändert.")
+                    os.replace(replacement, output)
+                previous_output_retained = False
+            else:
+                save_pdf(processed, output, cancelled, grayscale=levels > 2)
             del processed
             if ocr and not cancelled.is_set():
                 try:

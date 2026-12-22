@@ -1,6 +1,7 @@
 """Document image loading and deterministic grayscale conversion."""
 
 import math
+import logging
 from pathlib import Path
 
 import cv2
@@ -9,12 +10,14 @@ from PIL import Image, ImageOps
 
 
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
 
 
-def load_image(path: Path) -> np.ndarray:
-    """Load the first image, honoring camera orientation, as an RGB array."""
+def load_image(path: Path, page_index: int = 0) -> np.ndarray:
+    """Load an image frame, honoring camera orientation, as an RGB array."""
     with Image.open(path) as image:
-        image.seek(0)
+        image.seek(page_index)
         oriented = ImageOps.exif_transpose(image)
         if "A" in oriented.getbands() or "transparency" in oriented.info:
             rgba = oriented.convert("RGBA")
@@ -190,7 +193,8 @@ def deskew_image(rgb: np.ndarray) -> np.ndarray:
 
 
 def process_image(
-    rgb: np.ndarray, threshold: int, levels: int = 2, deskew: bool = False
+    rgb: np.ndarray, threshold: int, levels: int = 2, deskew: bool = False,
+    *, deskew_strict: bool = False,
 ) -> np.ndarray:
     """Normalize lighting, then produce either binary or quantized grayscale pixels."""
     if not 0 <= threshold <= 255:
@@ -202,8 +206,9 @@ def process_image(
         try:
             rgb = deskew_image(rgb)
         except Exception:
-            # Deskewing is optional: retain the loaded original if detection or rotation fails.
-            pass
+            logger.exception("Could not deskew image")
+            if deskew_strict:
+                raise
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     height, width = gray.shape
     scale = min(1.0, 1000.0 / max(height, width))

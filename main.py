@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSlider,
     QStyleFactory,
     QTabWidget,
@@ -45,6 +46,7 @@ from rename_tab import RenameTab
 from result_dialog import show_result_dialog
 from resume_dialog import choose_existing_run
 from retro_icons import retro_icon
+from workspace_tab import WorkspaceTab
 
 
 logger = logging.getLogger(__name__)
@@ -185,11 +187,26 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         self.tabs = tabs
         self.setCentralWidget(tabs)
+        self.workspace = WorkspaceTab(self.progress_store)
+        self.workspace_container = QScrollArea()
+        self.workspace_container.setWidgetResizable(True)
+        self.workspace_container.setWidget(self.workspace)
+        tabs.addTab(self.workspace_container, "Dokumente vorbereiten")
         processing_tab = QWidget()
-        tabs.addTab(processing_tab, "Bildverarbeitung")
+        tabs.addTab(processing_tab, "Bildverarbeitung (klassisch)")
         self.rename_tab = RenameTab(store=self.progress_store)
         self.merge_tab = MergeTab(store=self.progress_store)
-        tabs.addTab(self.merge_tab, "Dateien bearbeiten")
+        tabs.addTab(self.merge_tab, "Dateien bearbeiten (klassisch)")
+        self.workspace.busy_changed.connect(self.workspace_busy_changed)
+        self.workspace.templates.templates_changed.connect(
+            self.merge_tab.template_controls.refresh
+        )
+        self.workspace.templates.templates_changed.connect(
+            self.rename_tab.template_controls.refresh
+        )
+        self.merge_tab.template_controls.templates_changed.connect(
+            self.workspace.templates.refresh
+        )
         self.rename_tab.template_controls.templates_changed.connect(
             self.merge_tab.template_controls.refresh
         )
@@ -210,6 +227,7 @@ class MainWindow(QMainWindow):
         self.image_list.currentItemChanged.connect(self.preview_current)
         self.image_list.itemSelectionChanged.connect(self.selection_changed)
         list_layout.addWidget(self.image_list)
+        list_layout.addWidget(QLabel("Formate: JPG, JPEG, PNG, BMP, TIFF"))
         self.select_all_button = QPushButton("Alle auswählen")
         self.select_all_button.setIcon(retro_icon("select_all"))
         self.select_all_button.clicked.connect(self.toggle_select_all)
@@ -717,24 +735,35 @@ class MainWindow(QMainWindow):
     def show_help(self) -> None:
         HelpDialog(self).exec()
 
+    def workspace_busy_changed(self, busy: bool) -> None:
+        for index in range(self.tabs.count()):
+            if self.tabs.widget(index) is not self.workspace_container:
+                self.tabs.setTabEnabled(index, not busy)
+        self.tabs.tabBar().setEnabled(not busy)
+
     def closeEvent(self, event) -> None:
         merge_worker = self.merge_tab.worker
         ocr_worker = self.merge_tab.ocr_worker
+        workspace_worker = self.workspace.worker
         if (
             (self.worker is not None and self.worker.isRunning())
             or (merge_worker is not None and merge_worker.isRunning())
             or (ocr_worker is not None and ocr_worker.isRunning())
+            or (workspace_worker is not None and workspace_worker.isRunning())
         ):
             if not self.closing:
                 active_worker = (
                     merge_worker if merge_worker is not None and merge_worker.isRunning()
                     else ocr_worker if ocr_worker is not None and ocr_worker.isRunning()
+                    else workspace_worker if workspace_worker is not None and workspace_worker.isRunning()
                     else None
                 )
                 if active_worker is not None:
                     active_worker.finished.connect(self.close)
             self.closing = True
             self.cancel_batch()
+            self.workspace.closing = True
+            self.workspace.cancel()
             if merge_worker is not None:
                 merge_worker.cancelled.set()
             event.ignore()
@@ -744,6 +773,7 @@ class MainWindow(QMainWindow):
                 field.editingFinished.emit()
         self.rename_tab.prepare_to_close()
         self.merge_tab.prepare_to_close()
+        self.workspace.prepare_to_close()
         self.source_timer.stop()
         self.preview_timer.stop()
         self.preview_pool.waitForDone()

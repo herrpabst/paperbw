@@ -8,6 +8,29 @@ TUTORIAL = """Willkommen bei PaperB&W
 PaperB&W wandelt Dokumentfotos in Schwarz-Weiß- oder Graustufen-PDFs um und
 hilft beim Bearbeiten und Zusammenführen von Dateien.
 
+DOKUMENTE VORBEREITEN
+
+1. Wähle den Quellordner. Markiere eine oder mehrere unterstützte Dateien
+   und klicke auf „Seiten hinzufügen“. PDF- und TIFF-Seiten erscheinen
+   einzeln in der Dokumentliste.
+   Die Liste zeigt den geprüften Textstatus und Exporte der aktuellen Sitzung an.
+2. Wähle eine Dokumentseite für die Vorschau. Ändere die Seitenreihenfolge
+   mit den Pfeilen und drehe Seiten bei Bedarf. „Entfernen“ entfernt nur
+   den Eintrag aus der Liste, nicht die Quelldatei.
+3. Optional kannst du Bilder optimieren und begradigen oder OCR aktivieren.
+   Die Bildoptimierung gilt für Bilder, vorhandene PDF-Seiten bleiben erhalten.
+   Zum Benennen kannst du Text in einer PDF-Vorschau markieren oder über
+   „Text für Dateinamen“ eine temporäre OCR-Vorschau erstellen.
+4. Wähle ein gemeinsames PDF oder einzelne PDFs pro Quelldatei, vergib bei
+   einem gemeinsamen PDF einen Namen und wähle den Zielordner. Starte die
+   Erstellung. Die Quelldateien bleiben unverändert; vorhandene Ausgaben
+   werden nicht überschrieben. Bei mehreren Ausgaben werden Fehler je Datei
+   angezeigt und die übrigen Ausgaben weiterverarbeitet. Die Seitenliste
+   und Einstellungen werden lokal gespeichert. Beim Wiederherstellen werden
+   fehlende oder veränderte Quelldateien gemeldet.
+
+Die bisherigen Bereiche bleiben als klassische Ansichten verfügbar.
+
 BILDVERARBEITUNG
 
 1. Wähle den Quellordner mit deinen Bildern. Die Liste zeigt unterstützte
@@ -39,16 +62,17 @@ Die Vorschau zeigt bei PDFs die erste Seite.
   Ohne Textebene ist die manuelle Eingabe weiterhin möglich. „Keine“ entfernt
   einen zuvor über die Liste hinzugefügten Vorlagenpräfix.
 • Texterkennung: Wähle eine oder mehrere Dateien und klicke auf
-  „Texterkennung“. PDFs ohne Textebene erhalten lokal eine unsichtbare,
-  durchsuchbare Textebene. Die Abschlussmeldung listet Erfolge, bereits
-  vorhandene Textebenen und Fehler mit Dateinamen scrollbar auf.
+  „Texterkennung“. PDF-Seiten ohne Textebene werden lokal geprüft und können
+  eine unsichtbare, durchsuchbare Textebene erhalten. Die Abschlussmeldung
+  listet Erfolge, bereits vorhandene Textebenen und Fehler mit Dateinamen
+  scrollbar auf.
 • Löschen: Wähle eine oder mehrere Dateien und klicke auf „Löschen“.
   Bestätige die Rückfrage; das Löschen ist nicht rückgängig zu machen.
 • Zusammenführen: Wähle die gewünschten Dateien mit Strg oder Umschalt aus.
   Sie werden in der Reihenfolge der Liste zu einer neuen PDF zusammengefügt.
   Gib im Bereich „Dateien zusammenführen“ einen Namen ohne Endung ein und
-  starte den Vorgang. „Ursprüngliche Dateien löschen“ ist vorausgewählt:
-  Deaktiviere die Option, wenn du die Quelldateien behalten möchtest.
+  starte den Vorgang. Quelldateien bleiben standardmäßig erhalten; nur wenn
+  du „Ursprüngliche Dateien löschen“ aktivierst, werden sie danach entfernt.
 
 TIPPS
 

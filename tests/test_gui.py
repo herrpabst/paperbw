@@ -173,7 +173,7 @@ class GuiTests(unittest.TestCase):
             self.assertIsNotNone(reopened.merge_tab.folder_selector.open_button)
             reopened.merge_tab.folder_selector.open_button.click()
             self.assertEqual(reopened.merge_tab.file_list.item(0).text(), "merge.png")
-            with patch("main.QMessageBox.information"):
+            with patch("main.show_result_dialog"):
                 reopened.start_batch()
                 self.wait_for(lambda: reopened.worker is None)
             self.assertTrue((target / "input.pdf").is_file())
@@ -314,7 +314,7 @@ class GuiTests(unittest.TestCase):
             self.assertTrue((target / "test.pdf").is_file())
             window.close()
 
-    def test_source_list_keeps_one_selection_and_converts_all_images(self):
+    def test_source_list_supports_selection_and_converts_selected_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "in"
@@ -329,6 +329,7 @@ class GuiTests(unittest.TestCase):
             Image.new("RGB", (80, 60), "white").save(nested / "hidden.png")
             window = MainWindow(ProgressStore(root / "state.sqlite3"))
             window.show()
+            window.tabs.setCurrentIndex(1)
             window.source_edit.setText(str(source))
             window.destination_edit.setText(str(target))
             self.wait_for_preview(window)
@@ -348,7 +349,7 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(window.preview_path, source / "b.jpg")
             self.assertNotEqual(window.binary_image, first)
             window.image_list.clearSelection()
-            self.assertEqual(window.image_list.selectedItems(), [item])
+            self.assertEqual(window.image_list.selectedItems(), [])
             QTest.mouseClick(
                 window.image_list.viewport(), Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.ControlModifier, window.image_list.visualItemRect(item).center(),
@@ -361,6 +362,7 @@ class GuiTests(unittest.TestCase):
             self.wait_for_preview(window)
             self.assertEqual(window.preview_path, source / "b.jpg")
             self.assertTrue(window.start_button.isEnabled())
+            window.image_list.selectAll()
             with patch("main.show_result_dialog"):
                 window.start_button.click()
                 self.wait_for(lambda: window.worker is None)

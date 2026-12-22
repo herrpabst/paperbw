@@ -167,6 +167,28 @@ class ProgressStore:
                 (f"last_folder:{purpose}", folder),
             )
 
+    def get_workspace_draft(self) -> dict | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='workspace_draft'"
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            draft = json.loads(row["value"])
+        except (TypeError, ValueError) as error:
+            raise ValueError("Der gespeicherte Arbeitsstand ist ungültig.") from error
+        if not isinstance(draft, dict) or draft.get("version") != 1:
+            raise ValueError("Die Version des gespeicherten Arbeitsstands wird nicht unterstützt.")
+        return draft
+
+    def save_workspace_draft(self, draft: dict) -> None:
+        with self._connection() as connection, connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_draft', ?)",
+                (json.dumps(draft, ensure_ascii=False),),
+            )
+
     def get_run(self, kind: str, source: Path, destination: Path) -> dict | None:
         source_key = self._key(source)
         destination_key = self._key(destination)

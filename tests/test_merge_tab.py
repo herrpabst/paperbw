@@ -119,7 +119,7 @@ class MergeTabTests(unittest.TestCase):
             self.assertEqual(tab.file_list.count(), 3)
             self.assertEqual(tab.file_list.selectedItems(), [])
             self.assertEqual(tab.name_edit.text(), "")
-            self.assertTrue(tab.delete_checkbox.isChecked())
+            self.assertFalse(tab.delete_checkbox.isChecked())
             tab.prepare_to_close()
 
     def test_optional_deletion_and_refresh(self):
@@ -137,7 +137,7 @@ class MergeTabTests(unittest.TestCase):
             self.assertTrue((root / "combined.pdf").exists())
             self.assertEqual(tab.file_list.count(), 1)
             self.assertEqual(tab.file_list.item(0).text(), "combined.pdf")
-            self.assertTrue(tab.delete_checkbox.isChecked())
+            self.assertFalse(tab.delete_checkbox.isChecked())
             tab.prepare_to_close()
 
     def test_file_action_button_activation_and_direct_rename_delete(self):
@@ -195,6 +195,20 @@ class MergeTabTests(unittest.TestCase):
             self.assertFalse(tab.ocr_button.isEnabled())
             self.select(tab, "a.pdf", "image.png")
             self.assertTrue(tab.ocr_button.isEnabled())
+
+    def test_select_all_toggle_matches_file_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_pdf(root / "a.pdf", 100)
+            self.make_pdf(root / "b.pdf", 100)
+            tab = self.make_tab(root)
+            tab.open_folder(root)
+            tab.select_all_button.click()
+            self.assertEqual(len(tab.file_list.selectedItems()), 2)
+            self.assertEqual(tab.select_all_button.text(), "Alle abwählen")
+            tab.select_all_button.click()
+            self.assertEqual(len(tab.file_list.selectedItems()), 0)
+            self.assertEqual(tab.select_all_button.text(), "Alle auswählen")
 
     def test_ocr_runs_with_busy_dialog_and_refreshes_preview(self):
         with tempfile.TemporaryDirectory() as directory:

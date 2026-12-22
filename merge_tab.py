@@ -1,9 +1,7 @@
 """Select documents from a folder and combine them into a PDF."""
 
 import logging
-import re
 import sqlite3
-import unicodedata
 from pathlib import Path
 from threading import Event
 
@@ -18,7 +16,7 @@ from PySide6.QtWidgets import (
 from batch import is_valid_pdf
 from document_group import GroupCancelled, build_document
 from file_helpers import (
-    list_supported_files, rename_without_overwrite, validate_new_name,
+    list_supported_files, rename_without_overwrite, snake_case, validate_new_name,
 )
 from file_preview import FilePreview, OCRSelectableFilePreview
 from folder_selector import FolderSelector
@@ -48,14 +46,6 @@ RENAME_NO_TEXT_HINT = (
     "Für diese Datei ist keine Texterkennung vorhanden. "
     "Bitte führe zunächst die Texterkennung durch."
 )
-
-
-def snake_case(value: str) -> str:
-    value = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", value)
-    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
-    normalized = unicodedata.normalize("NFKD", value.casefold())
-    ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", "_", ascii_text).strip("_")
 
 
 def file_identity(path: Path) -> tuple[int, int, int, int]:
@@ -183,7 +173,12 @@ class MergeTab(QWidget):
         self.file_list.currentItemChanged.connect(self.preview_current)
         self.file_list.itemSelectionChanged.connect(self.update_file_action_buttons)
         list_layout.addWidget(self.file_list)
-        list_layout.addWidget(QLabel("Mehrfachauswahl mit Strg oder Umschalt."))
+        self.select_all_button = QPushButton("Alle auswählen")
+        self.select_all_button.setIcon(retro_icon("select_all"))
+        self.select_all_button.clicked.connect(self.toggle_select_all)
+        self.select_all_button.setEnabled(False)
+        list_layout.addWidget(self.select_all_button)
+        list_layout.addWidget(QLabel("Formate: JPG, JPEG, PNG, BMP, TIFF, PDF"))
         file_buttons = QHBoxLayout()
         self.rename_button = QPushButton("Umbenennen")
         self.rename_button.setIcon(retro_icon("rename"))
@@ -221,7 +216,7 @@ class MergeTab(QWidget):
         self.template_controls = TemplateControls(store, lambda: self.name_edit)
         merge_layout.addWidget(self.template_controls)
         self.delete_checkbox = QCheckBox("Ursprüngliche Dateien löschen")
-        self.delete_checkbox.setChecked(True)
+        self.delete_checkbox.setChecked(False)
         merge_layout.addWidget(self.delete_checkbox)
         self.save_button = QPushButton("Dateien zusammenführen")
         self.save_button.setIcon(retro_icon("merge"))
@@ -263,7 +258,7 @@ class MergeTab(QWidget):
         self.unresolved_legacy_group = None
         self.name_edit.clear()
         self.template_controls.reset_field(self.name_edit)
-        self.delete_checkbox.setChecked(True)
+        self.delete_checkbox.setChecked(False)
         self.populate(paths)
         pending = (run or {}).get("state", {}).get("pending_group")
         if pending and pending.get("members"):
@@ -332,6 +327,11 @@ class MergeTab(QWidget):
     def update_file_action_buttons(self) -> None:
         selected = self.file_list.selectedItems()
         selected_count = len(selected)
+        count = self.file_list.count()
+        self.select_all_button.setEnabled(self.editing_enabled and count > 0)
+        self.select_all_button.setText(
+            "Alle abwählen" if count and selected_count == count else "Alle auswählen"
+        )
         self.rename_button.setEnabled(self.editing_enabled and selected_count == 1)
         self.ocr_button.setEnabled(
             self.editing_enabled
@@ -341,6 +341,12 @@ class MergeTab(QWidget):
             )
         )
         self.delete_button.setEnabled(self.editing_enabled and bool(selected))
+
+    def toggle_select_all(self) -> None:
+        if len(self.file_list.selectedItems()) == self.file_list.count():
+            self.file_list.clearSelection()
+        else:
+            self.file_list.selectAll()
 
     def recognize_text(self) -> None:
         if not self.editing_enabled:
@@ -673,7 +679,7 @@ class MergeTab(QWidget):
         self.legacy_group = None
         self.name_edit.clear()
         self.template_controls.reset_field(self.name_edit)
-        self.delete_checkbox.setChecked(True)
+        self.delete_checkbox.setChecked(False)
         try:
             self.populate(list_supported_files(worker.destination.parent))
         except (OSError, ValueError) as exception:

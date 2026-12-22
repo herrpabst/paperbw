@@ -5,10 +5,33 @@ Graustufen- oder Schwarz-Weiß-PDFs für Paperless-ngx um.
 
 ## Bedienung
 
-Die Anwendung enthält zwei Tabs. Wichtige Aktionen und Ordnerauswahlen
+Die Anwendung enthält einen gemeinsamen Arbeitsbereich und zwei klassische
+Ansichten. Wichtige Aktionen und Ordnerauswahlen
 verwenden eigene Pixel-Icons im Retro-Stil; der bestehende klassische
 Windows-Stil bleibt erhalten.
 Eine kurze Einführung ist im Programm über **Hilfe → Anleitung...** erreichbar.
+
+### Dokumente vorbereiten
+
+Im gemeinsamen Arbeitsbereich Quelldateien markieren und mit **Seiten
+hinzufügen** zur Dokumentliste übernehmen. Einzelne PDF- und TIFF-Seiten
+lassen sich in der Vorschau ansehen, drehen und in der Liste sortieren.
+Optional werden Bildseiten optimiert und begradigt; PDF-Seiten bleiben bei der
+Bildoptimierung unverändert. OCR kann für das erstellte PDF aktiviert werden.
+Text aus einer vorhandenen Textebene kann als Name markiert werden; **Text für
+Dateinamen** erzeugt dafür bei Bedarf eine temporäre OCR-Vorschau.
+Schnellvorlagen bleiben dabei erhalten.
+
+Das Ergebnis kann ein gemeinsames PDF oder je Quelldatei ein PDF sein.
+Der Zielordner wird separat gewählt; Quellen bleiben unverändert und vorhandene
+Ausgaben werden nicht überschrieben. Bei Fehlern einzelner Ausgaben läuft die
+Verarbeitung der übrigen Ausgaben weiter. **Abbrechen** stoppt nach dem
+aktuellen Verarbeitungsschritt.
+Die Seitenliste, Reihenfolge und Einstellungen werden als lokaler
+Arbeitsstand gespeichert. Fehlende oder veränderte Quelldateien werden beim
+Wiederherstellen gemeldet und nicht ungeprüft übernommen.
+
+Die bisherigen Funktionen sind weiterhin in den klassischen Ansichten nutzbar.
 
 ### Bildverarbeitung
 
@@ -73,8 +96,8 @@ geladen; große Vorschauen sind auf etwa 16 Megapixel begrenzt.
    gemeinsamen Schnellvorlagen und **F1–F8** stehen auch hier zur Verfügung.
    Die neue PDF wird im Quellordner erstellt und die Dateiliste neu geladen.
    Vorhandene Dateien werden nicht überschrieben.
-5. **Ursprüngliche Dateien löschen** ist standardmäßig ausgewählt und kann
-   abgewählt werden. Erst nach erfolgreicher
+5. **Ursprüngliche Dateien löschen** ist standardmäßig abgewählt und kann
+   ausdrücklich aktiviert werden. Erst nach erfolgreicher
    PDF-Erstellung werden unveränderte Quelldateien gelöscht; nicht gelöschte
    Dateien werden gemeldet. Das Löschen ist nicht rückgängig zu machen.
 

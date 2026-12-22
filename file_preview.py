@@ -1,4 +1,4 @@
-"""Reusable asynchronous preview for images and the first page of PDFs."""
+"""Reusable asynchronous preview for images and PDF pages."""
 
 import logging
 import math
@@ -10,6 +10,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
+from pdfium_lock import pdfium_lock
 from preview_canvas import PreviewCanvas
 
 
@@ -17,26 +18,35 @@ logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
 
-def read_pdf_preview(path: Path, maximum_size: QSize) -> QImage:
-    document = pdfium.PdfDocument(str(path))
-    try:
-        if len(document) < 1:
-            raise ValueError(f"Das PDF kann nicht geöffnet werden: {path.name}")
-        page = document[0]
-        width, height = page.get_size()
-        if width <= 0 or height <= 0:
-            raise ValueError("Die erste PDF-Seite hat keine gültige Größe.")
-        scale = min(maximum_size.width() / width, maximum_size.height() / height)
+def _validate_page_index(page_index: int, count: int) -> None:
+    if (
+        not isinstance(page_index, int) or isinstance(page_index, bool)
+        or not 0 <= page_index < count
+    ):
+        raise ValueError(f"Ungültiger Seitenindex {page_index!r} (Anzahl: {count}).")
+
+
+def read_pdf_preview(path: Path, maximum_size: QSize, page_index: int = 0) -> QImage:
+    """Render a zero-based PDF page at the requested maximum size."""
+    with pdfium_lock:
+        document = pdfium.PdfDocument(str(path))
         try:
-            rendered = page.render(scale=scale).to_pil().convert("RGBA")
-            return QImage(
-                rendered.tobytes(), rendered.width, rendered.height,
-                rendered.width * 4, QImage.Format.Format_RGBA8888,
-            ).copy()
+            _validate_page_index(page_index, len(document))
+            page = document[page_index]
+            try:
+                width, height = page.get_size()
+                if width <= 0 or height <= 0:
+                    raise ValueError("Die PDF-Seite hat keine gültige Größe.")
+                scale = min(maximum_size.width() / width, maximum_size.height() / height)
+                rendered = page.render(scale=scale).to_pil().convert("RGBA")
+                return QImage(
+                    rendered.tobytes(), rendered.width, rendered.height,
+                    rendered.width * 4, QImage.Format.Format_RGBA8888,
+                ).copy()
+            finally:
+                page.close()
         finally:
-            page.close()
-    finally:
-        document.close()
+            document.close()
 
 
 class PreviewSignals(QObject):
@@ -44,20 +54,34 @@ class PreviewSignals(QObject):
 
 
 class PreviewTask(QRunnable):
-    def __init__(self, path: Path, generation: int, maximum_size: QSize):
+    def __init__(
+        self, path: Path, generation: int, maximum_size: QSize, page_index: int = 0,
+    ):
         super().__init__()
         self.path = path
         self.generation = generation
         self.maximum_size = maximum_size
+        self.page_index = page_index
         self.signals = PreviewSignals()
 
     def run(self) -> None:
         try:
             if self.path.suffix.lower() == ".pdf":
-                image = read_pdf_preview(self.path, self.maximum_size)
+                image = read_pdf_preview(self.path, self.maximum_size, self.page_index)
             else:
                 reader = QImageReader(str(self.path))
                 reader.setAutoTransform(True)
+                if self.path.suffix.lower() in (".tif", ".tiff"):
+                    if not reader.canRead():
+                        raise ValueError(reader.errorString())
+                    _validate_page_index(self.page_index, reader.imageCount())
+                    if self.page_index and not reader.jumpToImage(self.page_index):
+                        raise ValueError(
+                            f"TIFF-Seite {self.page_index} nicht verfügbar: "
+                            f"{reader.errorString()}"
+                        )
+                else:
+                    _validate_page_index(self.page_index, 1)
                 size = reader.size()
                 if size.isValid():
                     scale = min(
@@ -88,9 +112,10 @@ class FilePreview(PreviewCanvas):
         self.pool.setMaxThreadCount(1)
         self.generation = 0
         self.busy = False
-        self.pending: tuple[Path, int, QSize] | None = None
+        self.pending: tuple[Path, int, QSize, int] | None = None
         self.task: PreviewTask | None = None
         self.path: Path | None = None
+        self.page_index = 0
         self.requested_size = QSize()
         self.resolution_timer = QTimer(self)
         self.resolution_timer.setSingleShot(True)
@@ -102,13 +127,16 @@ class FilePreview(PreviewCanvas):
         self.generation += 1
         self.pending = None
         self.path = None
+        self.page_index = 0
         self.requested_size = QSize()
         self.resolution_timer.stop()
         self.clear_image(message)
 
-    def show_file(self, path: Path) -> None:
+    def show_file(self, path: Path, page_index: int = 0) -> None:
+        """Asynchronously show a zero-based PDF page or TIFF frame."""
         self.clear_preview("Vorschau wird geladen...")
         self.path = path
+        self.page_index = page_index
         self._queue_request(QSize(1000, 650))
 
     def _queue_request(self, size: QSize) -> None:
@@ -116,15 +144,15 @@ class FilePreview(PreviewCanvas):
             return
         self.generation += 1
         self.requested_size = size
-        request = (self.path, self.generation, size)
+        request = (self.path, self.generation, size, self.page_index)
         if self.busy:
             self.pending = request
         else:
             self._start(*request)
 
-    def _start(self, path: Path, generation: int, size: QSize) -> None:
+    def _start(self, path: Path, generation: int, size: QSize, page_index: int) -> None:
         self.busy = True
-        self.task = PreviewTask(path, generation, size)
+        self.task = PreviewTask(path, generation, size, page_index)
         self.task.signals.finished.connect(self._finished)
         self.pool.start(self.task)
 
@@ -148,6 +176,8 @@ class FilePreview(PreviewCanvas):
         self._queue_request(size)
 
     def _finished(self, generation: int, image: QImage, error: str) -> None:
+        if self.task is None or self.task.generation != generation:
+            return
         self.busy = False
         self.task = None
         if generation == self.generation:
@@ -190,43 +220,44 @@ def rotate_text_box(
 
 
 class OCRTextTask(QRunnable):
-    def __init__(self, path: Path, generation: int):
+    def __init__(self, path: Path, generation: int, page_index: int = 0):
         super().__init__()
         self.path = path
         self.generation = generation
+        self.page_index = page_index
         self.signals = OCRTextSignals()
 
     def run(self) -> None:
         try:
-            document = pdfium.PdfDocument(str(self.path))
-            try:
-                if len(document) < 1:
-                    raise ValueError(f"Das PDF enthält keine Seiten: {self.path.name}")
-                page = document[0]
+            with pdfium_lock:
+                document = pdfium.PdfDocument(str(self.path))
                 try:
-                    width, height = page.get_size()
-                    rotation = page.get_rotation()
-                    page_width, page_height = (
-                        (height, width) if rotation in (90, 270) else (width, height)
-                    )
-                    text_page = page.get_textpage()
+                    _validate_page_index(self.page_index, len(document))
+                    page = document[self.page_index]
                     try:
-                        glyphs = []
-                        for index in range(text_page.count_chars()):
-                            text = text_page.get_text_range(index, 1)
-                            if not text:
-                                continue
-                            box = rotate_text_box(
-                                text_page.get_charbox(index),
-                                page_width, page_height, rotation,
-                            )
-                            glyphs.append((text, box))
+                        width, height = page.get_size()
+                        rotation = page.get_rotation()
+                        page_width, page_height = (
+                            (height, width) if rotation in (90, 270) else (width, height)
+                        )
+                        text_page = page.get_textpage()
+                        try:
+                            glyphs = []
+                            for index in range(text_page.count_chars()):
+                                text = text_page.get_text_range(index, 1)
+                                if not text:
+                                    continue
+                                box = rotate_text_box(
+                                    text_page.get_charbox(index),
+                                    page_width, page_height, rotation,
+                                )
+                                glyphs.append((text, box))
+                        finally:
+                            text_page.close()
                     finally:
-                        text_page.close()
+                        page.close()
                 finally:
-                    page.close()
-            finally:
-                document.close()
+                    document.close()
             error = ""
         except Exception as exception:
             logger.exception("Could not read the PDF text layer from %s", self.path)
@@ -259,8 +290,8 @@ class OCRSelectableFilePreview(FilePreview):
     def has_text_layer(self) -> bool:
         return any(text.strip() for text, _ in self.glyphs)
 
-    def show_file(self, path: Path) -> None:
-        super().show_file(path)
+    def show_file(self, path: Path, page_index: int = 0) -> None:
+        super().show_file(path, page_index)
         self.text_generation += 1
         self._clear_text_layer()
         self.text_layer_checked = False
@@ -268,7 +299,7 @@ class OCRSelectableFilePreview(FilePreview):
             self.text_layer_checked = True
             self.text_layer_ready.emit(False, "")
             return
-        task = OCRTextTask(path, self.text_generation)
+        task = OCRTextTask(path, self.text_generation, page_index)
         task.signals.finished.connect(self._text_loaded)
         self.text_task = task
         self.text_pool.start(task)

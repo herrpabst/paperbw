@@ -311,6 +311,32 @@ class ProcessingTests(unittest.TestCase):
             self.assertEqual((reprocessed.succeeded, reprocessed.resumed), (1, 0))
             self.assertNotEqual((target / "scan.pdf").read_bytes(), old_output)
 
+    def test_failed_reprocessing_preserves_existing_output_and_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "in", root / "out"
+            source.mkdir()
+            target.mkdir()
+            image = source / "scan.png"
+            Image.new("RGB", (40, 60), "white").save(image)
+            store = ProgressStore(root / "progress.sqlite3")
+            store.ensure_run("processing", source, target)
+            first = process_batch([image], target, 160, Event(), lambda *_: None, store, source)
+            self.assertEqual(first.succeeded, 1)
+            original = (target / "scan.pdf").read_bytes()
+            stat = image.stat()
+            os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+
+            with patch("batch.save_pdf", side_effect=OSError("write failed")):
+                result = process_batch(
+                    [image], target, 160, Event(), lambda *_: None,
+                    store, source, resume=True,
+                )
+
+            self.assertEqual(result.failed, 1)
+            self.assertEqual((target / "scan.pdf").read_bytes(), original)
+            self.assertEqual(store.get_run("processing", source, target)["items"]["scan.png"]["status"], "succeeded")
+
     def test_batch_ocr_reports_file_results_and_retries_failed_ocr_on_resume(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
